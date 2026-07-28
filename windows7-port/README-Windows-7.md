@@ -7,8 +7,9 @@ paces at the requested frame interval, but it remains a software capture path.
 
 ## Audio without a bundled driver
 
-Apollo uses Windows 7 WASAPI loopback and does not need its own driver when an
-active physical playback endpoint exists. Connect/enable speakers, headphones,
+Apollo uses Windows 7 WASAPI loopback with the documented silent render-clock
+workaround and does not need its own driver when an active physical playback
+endpoint exists. Connect/enable speakers, headphones,
 HDMI audio, or another trusted Windows 7-compatible render endpoint. Run
 `tools\audio-info.exe` to list device IDs. Normally leave `audio_sink` and
 `virtual_sink` empty so Apollo captures the default playback endpoint; otherwise

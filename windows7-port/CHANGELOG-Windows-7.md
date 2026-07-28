@@ -36,3 +36,10 @@
 - Added direct capture of a selected render endpoint and fallback to the active default endpoint when Win7 PolicyConfig cannot route audio.
 - Restored `CAPTUREBLT` with a DWM flush so Explorer drag images, layered windows and menus are captured as part of each complete frame.
 - Forced `SUNSHINE_TRAY=1` when tray support is requested and fixed Win7 `NIM_ADD` ordering by loading a valid icon before registration.
+
+## 2026-07-28 Win7 audio render-clock fix
+
+- Added Microsoft's documented pre-Windows-10-1703 loopback scheduling workaround: an event-driven silent render stream wakes the WASAPI loopback reader.
+- Retained timer polling if the render clock cannot initialize.
+- Added one-shot diagnostics for no packets, all-silent packets, and non-silent packets.
+- Marked complete-frame GDI capture and tray visibility PASS after user confirmation on real Windows 7.

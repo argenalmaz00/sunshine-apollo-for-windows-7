@@ -218,6 +218,7 @@ namespace platf::audio {
   using collection_t = util::safe_ptr<IMMDeviceCollection, Release<IMMDeviceCollection>>;
   using audio_client_t = util::safe_ptr<IAudioClient, Release<IAudioClient>>;
   using audio_capture_t = util::safe_ptr<IAudioCaptureClient, Release<IAudioCaptureClient>>;
+  using audio_render_t = util::safe_ptr<IAudioRenderClient, Release<IAudioRenderClient>>;
   using wave_format_t = util::safe_ptr<WAVEFORMATEX, co_task_free<WAVEFORMATEX>>;
   using wstring_t = util::safe_ptr<WCHAR, co_task_free<WCHAR>>;
   using handle_t = util::safe_ptr_v2<void, BOOL, CloseHandle>;
@@ -463,13 +464,11 @@ namespace platf::audio {
     }
 
     int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, const std::wstring &preferred_device_id) {
-#ifndef APOLLO_WINDOWS7_PORT
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
         return -1;
       }
-#endif
 
       HRESULT status;
 
@@ -562,7 +561,11 @@ namespace platf::audio {
         return -1;
       }
 #else
-      BOOST_LOG(info) << "Using Windows 7 timer-driven WASAPI loopback capture."sv;
+      if (init_win7_render_clock()) {
+        BOOST_LOG(info) << "Using Windows 7 WASAPI loopback with an event-driven silent render clock."sv;
+      } else {
+        BOOST_LOG(warning) << "The Windows 7 render clock could not be initialized; using timer-driven WASAPI loopback."sv;
+      }
 #endif
 
       {
@@ -592,12 +595,115 @@ namespace platf::audio {
         audio_client->Stop();
       }
 
+#ifdef APOLLO_WINDOWS7_PORT
+      if (render_clock_client) {
+        render_clock_client->Stop();
+      }
+#endif
+
       if (mmcss_task_handle) {
         AvRevertMmThreadCharacteristics(mmcss_task_handle);
       }
     }
 
   private:
+#ifdef APOLLO_WINDOWS7_PORT
+    bool init_win7_render_clock() {
+      HRESULT status = device->Activate(
+        IID_IAudioClient,
+        CLSCTX_ALL,
+        nullptr,
+        reinterpret_cast<void **>(&render_clock_client)
+      );
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't activate the Win7 audio render clock [0x"sv
+                           << util::hex(status).to_string_view() << ']';
+        return false;
+      }
+
+      wave_format_t mix_format;
+      status = render_clock_client->GetMixFormat(&mix_format);
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't get the Win7 render clock format [0x"sv
+                           << util::hex(status).to_string_view() << ']';
+        render_clock_client.reset();
+        return false;
+      }
+
+      status = render_clock_client->Initialize(
+        AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        0,
+        0,
+        mix_format.get(),
+        nullptr
+      );
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't initialize the Win7 render clock [0x"sv
+                           << util::hex(status).to_string_view() << ']';
+        render_clock_client.reset();
+        return false;
+      }
+
+      status = render_clock_client->SetEventHandle(audio_event.get());
+      if (FAILED(status) ||
+          FAILED(render_clock_client->GetBufferSize(&render_clock_buffer_frames)) ||
+          FAILED(render_clock_client->GetService(
+            IID_IAudioRenderClient,
+            reinterpret_cast<void **>(&render_clock)
+          ))) {
+        BOOST_LOG(warning) << "Couldn't configure the Win7 render clock [0x"sv
+                           << util::hex(status).to_string_view() << ']';
+        render_clock.reset();
+        render_clock_client.reset();
+        return false;
+      }
+
+      BYTE *buffer = nullptr;
+      status = render_clock->GetBuffer(render_clock_buffer_frames, &buffer);
+      if (SUCCEEDED(status)) {
+        status = render_clock->ReleaseBuffer(render_clock_buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
+      }
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't prime the Win7 render clock [0x"sv
+                           << util::hex(status).to_string_view() << ']';
+        render_clock.reset();
+        render_clock_client.reset();
+        return false;
+      }
+
+      status = render_clock_client->Start();
+      if (FAILED(status)) {
+        BOOST_LOG(warning) << "Couldn't start the Win7 render clock [0x"sv
+                           << util::hex(status).to_string_view() << ']';
+        render_clock.reset();
+        render_clock_client.reset();
+        return false;
+      }
+
+      return true;
+    }
+
+    void refill_win7_render_clock() {
+      if (!render_clock_client || !render_clock) {
+        return;
+      }
+
+      UINT32 padding = 0;
+      HRESULT status = render_clock_client->GetCurrentPadding(&padding);
+      if (FAILED(status) || padding >= render_clock_buffer_frames) {
+        return;
+      }
+
+      const UINT32 frames = render_clock_buffer_frames - padding;
+      BYTE *buffer = nullptr;
+      status = render_clock->GetBuffer(frames, &buffer);
+      if (SUCCEEDED(status)) {
+        render_clock->ReleaseBuffer(frames, AUDCLNT_BUFFERFLAGS_SILENT);
+      }
+    }
+#endif
+
     capture_e _fill_buffer() {
       HRESULT status;
 
@@ -624,9 +730,27 @@ namespace platf::audio {
       }
 
 #ifdef APOLLO_WINDOWS7_PORT
-      // Event-driven loopback capture was not supported before Windows 10 1703.
-      // Poll at half the endpoint period so packets are drained without busy-waiting.
-      Sleep(std::max<DWORD>(1, default_latency_ms / 2));
+      // Before Windows 10 1703, loopback capture does not signal its own event.
+      // Microsoft documents using an event-driven render stream to wake the
+      // capture thread. If that stream cannot be created, retain timer polling.
+      if (render_clock_client) {
+        status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms * 4, FALSE);
+        if (status == WAIT_OBJECT_0) {
+          refill_win7_render_clock();
+        } else if (status == WAIT_TIMEOUT) {
+          if (!reported_clock_timeout) {
+            BOOST_LOG(warning) << "Win7 WASAPI render clock timed out; continuing with timer polling."sv;
+            reported_clock_timeout = true;
+          }
+          Sleep(std::max<DWORD>(1, default_latency_ms / 2));
+        } else {
+          BOOST_LOG(error) << "Couldn't wait for the Win7 audio render clock [0x"sv
+                           << util::hex(GetLastError()).to_string_view() << ']';
+          return capture_e::error;
+        }
+      } else {
+        Sleep(std::max<DWORD>(1, default_latency_ms / 2));
+      }
 #else
       status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms, FALSE);
       switch (status) {
@@ -640,6 +764,9 @@ namespace platf::audio {
       }
 #endif
 
+#ifdef APOLLO_WINDOWS7_PORT
+      const auto packets_before_poll = packet_count;
+#endif
       std::uint32_t packet_size {};
       for (
         status = audio_capture->GetNextPacketSize(&packet_size);
@@ -678,14 +805,45 @@ namespace platf::audio {
 
         if (buffer_flags & AUDCLNT_BUFFERFLAGS_SILENT) {
           std::fill_n(sample_buf_pos, n, 0);
+#ifdef APOLLO_WINDOWS7_PORT
+          silent_packet_count++;
+#endif
         } else {
           std::copy_n(sample_aligned.samples, n, sample_buf_pos);
+#ifdef APOLLO_WINDOWS7_PORT
+          audible_packet_count++;
+#endif
         }
+#ifdef APOLLO_WINDOWS7_PORT
+        packet_count++;
+        if (!reported_audio_packets && packet_count >= 32) {
+          if (audible_packet_count == 0) {
+            BOOST_LOG(warning) << "Win7 WASAPI is receiving packets, but the endpoint marks every packet silent. "
+                                  "Verify that Windows is playing sound through the selected render endpoint.";
+          } else {
+            BOOST_LOG(info) << "Win7 WASAPI loopback is receiving non-silent audio packets."sv;
+          }
+          reported_audio_packets = true;
+        }
+#endif
 
         sample_buf_pos += n;
 
         audio_capture->ReleaseBuffer(block_aligned.audio_sample_size);
       }
+
+#ifdef APOLLO_WINDOWS7_PORT
+      if (packet_count == packets_before_poll) {
+        empty_poll_count++;
+        if (!reported_no_packets && empty_poll_count >= 256) {
+          BOOST_LOG(warning) << "Win7 WASAPI loopback has produced no capture packets. "
+                                "Check the Windows Audio service, endpoint routing, and that audio is playing.";
+          reported_no_packets = true;
+        }
+      } else {
+        empty_poll_count = 0;
+      }
+#endif
 
       if (status == AUDCLNT_E_DEVICE_INVALIDATED) {
         return capture_e::reinit;
@@ -705,6 +863,18 @@ namespace platf::audio {
     device_t device;
     audio_client_t audio_client;
     audio_capture_t audio_capture;
+#ifdef APOLLO_WINDOWS7_PORT
+    audio_client_t render_clock_client;
+    audio_render_t render_clock;
+    UINT32 render_clock_buffer_frames {};
+    std::uint64_t packet_count {};
+    std::uint64_t silent_packet_count {};
+    std::uint64_t audible_packet_count {};
+    std::uint32_t empty_poll_count {};
+    bool reported_audio_packets {};
+    bool reported_no_packets {};
+    bool reported_clock_timeout {};
+#endif
 
     audio_notification_t endpt_notification;
     std::optional<std::function<void()>> default_endpt_changed_cb;

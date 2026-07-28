@@ -26,9 +26,9 @@ The previous build was tested on real Windows 7 SP1 x64: startup, Web UI, client
 | Подсистема | Вес | Сохранено | Вклад |
 | - | -: | -: | -: |
 | Сетевой стриминг | 20% | Control plane/client acceptance confirmed; media stream requires retest | Не измерено |
-| Захват изображения | 20% | Direct physical-display GDI fallback rebuilt; requires retest | Не измерено |
+| Захват изображения | 20% | PASS on real Win7: stable complete-frame GDI streaming confirmed by user | Не измерено |
 | Аппаратное кодирование | 15% | Требуется GPU/driver test | Не измерено |
-| Аудио | 10% | Требуется Win7 WASAPI test | Не измерено |
+| Аудио | 10% | Previous binary FAIL; documented Win7 render-clock workaround built, retest required | Не измерено |
 | Управление | 10% | Keyboard/mouse retained; touch/pen mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
 | Web UI и pairing | 10% | Web UI and client acceptance confirmed on real Win7 | Не измерено |
 | Запуск приложений | 5% | Application list confirmed; command launch fallback rebuilt and requires retest | Не измерено |
@@ -55,7 +55,7 @@ No percentage is assigned to touch fidelity or latency without measurements on a
 - `GetHostNameW` and `GetDpiForSystem` loader failures are absent from rebuilt PE imports.
 - Web UI, HTTPS startup, client acceptance and application listing were observed on real Windows 7.
 - The display failure originated in `QueryDisplayConfig`/DXGI discovery, followed by rejection of the YUV444 `SV_ViewportArrayIndex` shader. Both paths are avoided in the Win7 profile.
-- GDI capture, encoder startup, and configured command launch compile and pass PE audit but remain `NOT TESTED` for this rebuilt binary on real Windows 7.
+- GDI capture and encoder startup are confirmed working on real Windows 7, including complete Explorer icon movement updates. Audio remains unconfirmed for the new render-clock binary.
 - Missing ViGEmBus is now non-fatal and disables only virtual gamepad support.
 
 ## Final Win7 build policy (2026-07-28)
@@ -65,3 +65,8 @@ The Win7 target no longer compiles the SudoVDA implementation or any virtual-aud
 HDR is forced off at RTSP negotiation, encoder capability reporting, and probing. GDI capture now reuses capture resources, limits pacing to one frame interval instead of accepting the former 200 ms stall, draws one cursor explicitly, and avoids the Win7 Mouse Keys workaround associated with host cursor flashing. Software H.264 uses a bounded CPU-based thread/slice count. These are code-path improvements, not a measured performance claim; FPS and cursor stability remain subject to testing on the user’s Windows 7 host.
 
 The Web UI contains PIN pairing but no OTP controls, no online release/version check, no virtual-display or HDR controls, and defaults to the dark theme. Backend pairing behavior was intentionally left unchanged.
+
+
+## Confirmed real-Win7 status (2026-07-28)
+
+The user confirms that the optimized complete-frame GDI capture and Explorer tray icon now work on the real Windows 7 host. These items are marked PASS. The preceding audio build still produced no client sound. The new audio path implements Microsoft's pre-Windows-10-1703 silent event-driven render-stream clock, retains timer polling as a fallback, and logs whether the endpoint yields no packets, silent packets, or non-silent packets. See `audio-capture-windows7.md`.

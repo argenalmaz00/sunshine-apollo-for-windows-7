@@ -1,6 +1,6 @@
 # Test results
 
-The user tested the previous build on a real Windows 7 SP1 x64 system. Docker/Wine results are build validation only and are never reported as Windows 7 PASS. Capture and command-launch fixes made after that test require another real-Win7 run.
+The user tested the current port on a real Windows 7 SP1 x64 system. Docker/Wine results are build validation only. The user confirms stable streaming, complete screen updates (including moved Explorer icons), and a visible tray icon. Audio remains the active failure.
 
 | Test | Status | Evidence / limitation |
 | - | - | - |
@@ -15,14 +15,14 @@ The user tested the previous build on a real Windows 7 SP1 x64 system. Docker/Wi
 | Application launch / command scripts | NOT TESTED | Previous build did not execute the configured script. Win7 process creation now avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST`; the rebuilt binary needs a real-Win7 retest |
 | Keyboard / mouse | PARTIAL | Mouse touch state/normalization/reset unit tests pass under Wine; real interactive Win7 input remains NOT TESTED |
 | Virtual gamepad | NOT SUPPORTED ON TEST SYSTEM | ViGEmBus is not installed. Apollo now logs one non-fatal warning and leaves keyboard/mouse available |
-| System audio / stereo / A/V sync | NOT TESTED | Requires Win7 WASAPI endpoint and stream test |
-| Physical-display discovery | NOT TESTED | Previous build failed because libdisplaydevice returned `ERROR_NOT_SUPPORTED`; rebuilt Win7 path uses `EnumDisplayDevicesW`/`EnumDisplaySettingsExW` and needs retest |
-| GDI BitBlt capture | NOT TESTED | Previous build failed before capture initialization. Rebuilt backend no longer requires DXGI output discovery and needs retest |
+| System audio / stereo / A/V sync | FAIL | Real Win7 stream has no sound. A documented pre-1703 silent-render-clock workaround is now built; exact binary requires retest |
+| Physical-display discovery | PASS | Confirmed by the user on real Windows 7 |
+| GDI BitBlt capture | PASS | User confirms stable high-quality streaming and complete screen updates on real Windows 7 |
 | H.264 software encoding | NOT TESTED | Incompatible `SV_ViewportArrayIndex` shader is excluded in the rebuilt Win7 profile; capture/stream benchmark still required |
 | NVENC / AMF / Intel QSV / HEVC | NOT TESTED | Requires compatible physical GPU, Win7 driver and client |
 | Virtual display | NOT SUPPORTED ON WINDOWS 7 | SudoVDA uses IddCx/UMDF 2.25 |
 | HDR / AV1 | NOT SUPPORTED ON WINDOWS 7 | Win7 desktop/capture and current driver constraints |
-| Multi-monitor / lock / reconnect / resolution changes | NOT TESTED | Requires clean Win7 VM or hardware |
+| Multi-monitor / lock / reconnect / resolution changes | PARTIAL | Normal physical-display streaming is confirmed; multi-monitor, lock and topology-change cases were not separately tested |
 
 ## Automated touch tests
 
@@ -77,4 +77,15 @@ The Win7 profile now probes only the software encoder because the GDI system-mem
 - `system_tray.cpp` and `third-party/tray/src/tray_windows.c` included in the Win7 executable: **COMPILE PASS**.
 - Full native link: **PASS**.
 - Recursive PE import audit: **PASS**, 6 PE files and 0 unsupported findings.
-- Real Win7 audio, Explorer icon dragging and tray visibility: **NOT TESTED** for this exact binary; host confirmation is required.
+- Explorer icon dragging/full-frame updates and tray visibility: **PASS on real Windows 7**, confirmed by the user.
+- Audio: **FAIL on the preceding binary**; new render-clock build requires retest.
+
+
+## Win7 WASAPI render-clock rebuild (2026-07-28)
+
+- Full static audit of the Apollo capture-to-Opus path: **PASS**; no Windows 8/10 audio interface is required.
+- Microsoft pre-1703 event-driven silent-render-clock workaround: **COMPILE PASS**.
+- Timer polling retained as a safe fallback: **COMPILE PASS**.
+- One-shot no-packet versus silent-packet diagnostics: **COMPILE PASS**.
+- Real Windows 7 non-silent stream audio: **NOT TESTED for this exact binary**.
+- Full-screen updates and tray icon: **PASS on real Windows 7**, confirmed by the user.
