@@ -69,3 +69,12 @@ The Win7 profile now probes only the software encoder because the GDI system-mem
 - Cursor stability and throughput on real Windows 7 hardware: **NOT TESTED** for this exact binary; the code removes the identified duplicate-cursor and 200 ms pacing paths, but measured FPS must come from a host retest.
 - HDR: **NOT SUPPORTED ON WINDOWS 7** and deliberately forced to SDR.
 - Physical-endpoint WASAPI audio: **NOT TESTED** for this exact binary.
+
+## Audio/composition/tray rebuild (2026-07-28)
+
+- `src/platform/windows/audio.cpp` Win7 timer polling/direct endpoint path: **COMPILE PASS**.
+- Full-frame GDI `SRCCOPY | CAPTUREBLT` with DWM synchronization: **COMPILE PASS**.
+- `system_tray.cpp` and `third-party/tray/src/tray_windows.c` included in the Win7 executable: **COMPILE PASS**.
+- Full native link: **PASS**.
+- Recursive PE import audit: **PASS**, 6 PE files and 0 unsupported findings.
+- Real Win7 audio, Explorer icon dragging and tray visibility: **NOT TESTED** for this exact binary; host confirmation is required.

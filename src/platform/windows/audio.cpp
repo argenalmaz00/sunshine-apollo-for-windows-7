@@ -315,10 +315,15 @@ namespace platf::audio {
                       << ((mixer_waveformat->nSamplesPerSec != 48000) ? "will be resampled to 48000 by Windows"sv : "no resampling needed"sv);
     }
 
+    DWORD stream_flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                         AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+#ifndef APOLLO_WINDOWS7_PORT
+    stream_flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+#endif
+
     status = audio_client->Initialize(
       AUDCLNT_SHAREMODE_SHARED,
-      AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,  // Enable automatic resampling to 48 KHz
+      stream_flags,  // Enable automatic resampling to 48 KHz
       0,
       0,
       (LPWAVEFORMATEX) &capture_waveformat,
@@ -457,13 +462,14 @@ namespace platf::audio {
       return capture_e::ok;
     }
 
-    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out) {
+    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, const std::wstring &preferred_device_id) {
+#ifndef APOLLO_WINDOWS7_PORT
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
-
         return -1;
       }
+#endif
 
       HRESULT status;
 
@@ -488,10 +494,19 @@ namespace platf::audio {
         return -1;
       }
 
-      auto device = default_device(device_enum);
-      if (!device) {
-        return -1;
+      if (!preferred_device_id.empty()) {
+        status = device_enum->GetDevice(preferred_device_id.c_str(), &device);
+        if (FAILED(status)) {
+          BOOST_LOG(warning) << "Couldn't open selected audio endpoint directly [0x"sv
+                             << util::hex(status).to_string_view() << "], falling back to default endpoint."sv;
+        } else {
+          BOOST_LOG(info) << "Capturing the selected audio endpoint directly through WASAPI loopback."sv;
+        }
       }
+      if (!device) {
+        device = default_device(device_enum);
+      }
+      if (!device) return -1;
 
       for (const auto &format : formats) {
         if (format.channel_count != channels_out) {
@@ -517,7 +532,9 @@ namespace platf::audio {
 
       REFERENCE_TIME default_latency;
       audio_client->GetDevicePeriod(&default_latency, nullptr);
-      default_latency_ms = default_latency / 1000;
+      // REFERENCE_TIME is measured in 100 ns units. The previous /1000
+      // conversion made a typical 10 ms period become 100 ms.
+      default_latency_ms = std::max<DWORD>(1, static_cast<DWORD>(default_latency / 10000));
 
       std::uint32_t frames;
       status = audio_client->GetBufferSize(&frames);
@@ -538,12 +555,15 @@ namespace platf::audio {
         return -1;
       }
 
+#ifndef APOLLO_WINDOWS7_PORT
       status = audio_client->SetEventHandle(audio_event.get());
       if (FAILED(status)) {
         BOOST_LOG(error) << "Couldn't set event handle [0x"sv << util::hex(status).to_string_view() << ']';
-
         return -1;
       }
+#else
+      BOOST_LOG(info) << "Using Windows 7 timer-driven WASAPI loopback capture."sv;
+#endif
 
       {
         DWORD task_index = 0;
@@ -603,6 +623,11 @@ namespace platf::audio {
         return capture_e::reinit;
       }
 
+#ifdef APOLLO_WINDOWS7_PORT
+      // Event-driven loopback capture was not supported before Windows 10 1703.
+      // Poll at half the endpoint period so packets are drained without busy-waiting.
+      Sleep(std::max<DWORD>(1, default_latency_ms / 2));
+#else
       status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms, FALSE);
       switch (status) {
         case WAIT_OBJECT_0:
@@ -613,6 +638,7 @@ namespace platf::audio {
           BOOST_LOG(error) << "Couldn't wait for audio event: [0x"sv << util::hex(status).to_string_view() << ']';
           return capture_e::error;
       }
+#endif
 
       std::uint32_t packet_size {};
       for (
@@ -683,7 +709,7 @@ namespace platf::audio {
     audio_notification_t endpt_notification;
     std::optional<std::function<void()>> default_endpt_changed_cb;
 
-    REFERENCE_TIME default_latency_ms;
+    DWORD default_latency_ms {};
 
     util::buffer_t<float> sample_buf;
     float *sample_buf_pos;
@@ -774,7 +800,7 @@ namespace platf::audio {
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
       auto mic = std::make_unique<mic_wasapi_t>();
 
-      if (mic->init(sample_rate, frame_size, channels)) {
+      if (mic->init(sample_rate, frame_size, channels, assigned_capture_device_id)) {
         return nullptr;
       }
 
@@ -838,6 +864,12 @@ namespace platf::audio {
 
       auto &device_id = virtual_sink_info->first;
       auto &waveformats = virtual_sink_info->second.get().virtual_sink_waveformats;
+#ifdef APOLLO_WINDOWS7_PORT
+      if (!policy) {
+        BOOST_LOG(warning) << "Audio PolicyConfig is unavailable; using the virtual endpoint native mix format."sv;
+        return device_id;
+      }
+#endif
       for (const auto &waveformat : waveformats) {
         // We're using completely undocumented and unlisted API,
         // better not pass objects without copying them first.
@@ -856,8 +888,13 @@ namespace platf::audio {
         }
       }
 
+#ifdef APOLLO_WINDOWS7_PORT
+      BOOST_LOG(warning) << "Couldn't change virtual audio format on Windows 7; capturing its native mix format instead."sv;
+      return device_id;
+#else
       BOOST_LOG(error) << "Couldn't set virtual audio sink waveformat";
       return std::nullopt;
+#endif
     }
 
     int set_sink(const std::string &sink) override {
@@ -866,8 +903,10 @@ namespace platf::audio {
         return -1;
       }
 
+      assigned_capture_device_id = *device_id;
+
       int failure {};
-      for (int x = 0; x < (int) ERole_enum_count; ++x) {
+      for (int x = 0; policy && x < (int) ERole_enum_count; ++x) {
         auto status = policy->SetDefaultEndpoint(device_id->c_str(), (ERole) x);
         if (status) {
           // Depending on the format of the string, we could get either of these errors
@@ -881,13 +920,28 @@ namespace platf::audio {
         }
       }
 
-      // Remember the assigned sink name, so we have it for later if we need to set it
-      // back after another application changes it
-      if (!failure) {
-        assigned_sink = sink;
+      // Windows 7 can capture the endpoint directly, even when undocumented
+      // PolicyConfig cannot make it the system default.
+#ifdef APOLLO_WINDOWS7_PORT
+      assigned_sink = sink;
+      if (!policy || failure) {
+        // If Windows 7 cannot route applications to the requested virtual
+        // endpoint, capturing that endpoint directly would produce silence.
+        // Capture the endpoint that applications are actually rendering to.
+        auto active_device = default_device(device_enum);
+        audio::wstring_t active_device_id;
+        if (active_device && SUCCEEDED(active_device->GetId(&active_device_id))) {
+          assigned_capture_device_id = active_device_id.get();
+          BOOST_LOG(warning) << "Audio endpoint routing failed; capturing the active default render endpoint instead."sv;
+        } else {
+          BOOST_LOG(warning) << "Audio endpoint routing failed; attempting direct capture of the requested endpoint."sv;
+        }
       }
-
+      return 0;
+#else
+      if (!failure) assigned_sink = sink;
       return failure;
+#endif
     }
 
     enum class match_field_e {
@@ -995,6 +1049,7 @@ namespace platf::audio {
      * @brief Resets the default audio device from Steam Streaming Speakers.
      */
     void reset_default_device() {
+      if (!policy) return;
       auto matched_steam = find_device_id(match_steam_speakers());
       if (!matched_steam) {
         return;
@@ -1132,9 +1187,14 @@ namespace platf::audio {
       );
 
       if (FAILED(status)) {
+#ifdef APOLLO_WINDOWS7_PORT
+        BOOST_LOG(warning) << "Audio PolicyConfig is unavailable [0x"sv << util::hex(status).to_string_view()
+                           << "]. Direct WASAPI endpoint capture remains enabled."sv;
+        policy.reset();
+#else
         BOOST_LOG(error) << "Couldn't create audio policy config: [0x"sv << util::hex(status).to_string_view() << ']';
-
         return -1;
+#endif
       }
 
       status = CoCreateInstance(
@@ -1159,6 +1219,7 @@ namespace platf::audio {
     policy_t policy;
     audio::device_enum_t device_enum;
     std::string assigned_sink;
+    std::wstring assigned_capture_device_id;
   };
 }  // namespace platf::audio
 

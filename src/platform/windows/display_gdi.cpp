@@ -4,6 +4,8 @@
 #include <chrono>
 #include <thread>
 
+#include <dwmapi.h>
+
 #include "src/logging.h"
 #include "misc.h"
 #include "win7_compat.h"
@@ -157,9 +159,14 @@ namespace platf::dxgi {
     img_info.RowPitch = width * 4;
     if (complete_img(img, false)) return capture_e::error;
 
-    // CAPTUREBLT may intermittently include layered cursor imagery on old display
-    // drivers. Capture the desktop with SRCCOPY and draw exactly one cursor below.
-    const BOOL copied = BitBlt(memory_dc, 0, 0, width, height, screen_dc, 0, 0, SRCCOPY);
+    // Explorer icon drag images, menus and other composed windows are layered on
+    // Windows 7. SRCCOPY alone omits those regions and makes the stream appear to
+    // update only in parts. Flush DWM first and request the complete composed frame.
+    BOOL composition_enabled = FALSE;
+    if (SUCCEEDED(DwmIsCompositionEnabled(&composition_enabled)) && composition_enabled) {
+      DwmFlush();
+    }
+    const BOOL copied = BitBlt(memory_dc, 0, 0, width, height, screen_dc, 0, 0, SRCCOPY | CAPTUREBLT);
     if (!copied) {
       BOOST_LOG(error) << "GDI BitBlt capture failed [" << GetLastError() << "]";
       return capture_e::error;

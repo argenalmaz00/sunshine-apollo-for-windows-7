@@ -1,8 +1,8 @@
 diff --git a/src/tray_windows.c b/src/tray_windows.c
-index 61b7802..c26a3ce 100644
+index 61b7802..c03a301 100644
 --- a/src/tray_windows.c
 +++ b/src/tray_windows.c
-@@ -231,7 +231,9 @@ int tray_init(struct tray *tray) {
+@@ -231,23 +231,40 @@ int tray_init(struct tray *tray) {
    UpdateWindow(hwnd);
  
    memset(&nid, 0, sizeof(nid));
@@ -13,7 +13,20 @@ index 61b7802..c26a3ce 100644
    nid.hWnd = hwnd;
    nid.uID = 0;
    nid.uFlags = NIF_ICON | NIF_MESSAGE;
-@@ -243,11 +245,18 @@ int tray_init(struct tray *tray) {
+   nid.uCallbackMessage = WM_TRAY_CALLBACK_MESSAGE;
+-  Shell_NotifyIcon(NIM_ADD, &nid);
++  nid.hIcon = _fetch_icon(tray->icon, REGULAR);
++  if (nid.hIcon == NULL || !Shell_NotifyIcon(NIM_ADD, &nid)) {
++    return -1;
++  }
++
++  // Windows 7 supports the V4 notification behavior, but it must be selected
++  // only after the icon has been added successfully.
++  nid.uVersion = NOTIFYICON_VERSION_4;
++  Shell_NotifyIcon(NIM_SETVERSION, &nid);
+ 
+   tray_update(tray);
+   return 0;
  }
  
  int tray_loop(int blocking) {

@@ -28,3 +28,11 @@
 - Hard-disabled HDR negotiation, probing, and advertised encoder capability in the Win7 profile.
 - Removed OTP, virtual-display and HDR controls from the Web UI, removed online version checks, and made dark mode the default. Pairing backend endpoints remain unchanged.
 - Documented physical-endpoint WASAPI loopback; no virtual audio driver is compiled or bundled.
+
+## 2026-07-28 audio/composition/tray fixes
+
+- Replaced unsupported pre-Windows-10 event-driven WASAPI loopback with timer-driven packet polling in the Win7 profile.
+- Corrected WASAPI `REFERENCE_TIME` conversion from 100 ns units to milliseconds.
+- Added direct capture of a selected render endpoint and fallback to the active default endpoint when Win7 PolicyConfig cannot route audio.
+- Restored `CAPTUREBLT` with a DWM flush so Explorer drag images, layered windows and menus are captured as part of each complete frame.
+- Forced `SUNSHINE_TRAY=1` when tray support is requested and fixed Win7 `NIM_ADD` ordering by loading a valid icon before registration.

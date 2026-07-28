@@ -144,6 +144,9 @@ if(NOT APOLLO_WINDOWS7_PORT)
 endif()
 
 if(SUNSHINE_ENABLE_TRAY)
+    # Force the compile definition as well as the source file. Some cached Win7
+    # configurations retained SUNSHINE_TRAY=0 even when the option was enabled.
+    set(SUNSHINE_TRAY 1)
     list(APPEND PLATFORM_TARGET_FILES
             "${CMAKE_SOURCE_DIR}/third-party/tray/src/tray_windows.c")
 else()
