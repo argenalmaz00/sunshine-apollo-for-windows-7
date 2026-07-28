@@ -89,3 +89,12 @@ The Win7 profile now probes only the software encoder because the GDI system-mem
 - One-shot no-packet versus silent-packet diagnostics: **COMPILE PASS**.
 - Real Windows 7 non-silent stream audio: **NOT TESTED for this exact binary**.
 - Full-screen updates and tray icon: **PASS on real Windows 7**, confirmed by the user.
+
+
+## OBS 27.2.4 native-format audio rebuild (2026-07-28)
+
+- Official OBS Studio 27.2.4 `win-wasapi` source audit: **PASS**.
+- Native `GetMixFormat()` Win7 loopback path: **COMPILE PASS**.
+- Apollo-side conversion from native rate to Moonlight 48 kHz: **COMPILE PASS**.
+- Existing Windows 10/11 code path remains conditionally unchanged.
+- Real Windows 7 client audio: **NOT TESTED for this exact binary**.

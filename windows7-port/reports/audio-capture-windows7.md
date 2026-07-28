@@ -63,3 +63,33 @@ Compilation and PE-import validation can be completed in Docker. Actual non-sile
 capture remains **NOT TESTED for the new binary** until it is streamed on the user's
 real Windows 7 SP1 x64 host. Tray visibility and complete GDI screen updates are
 **PASS on real Windows 7**, confirmed by the user.
+
+
+## OBS Studio 27.2.4 source comparison
+
+Official OBS tag `27.2.4` (`aab14ba29a759037e42610f127ba844f17dbd416`) was inspected because it is the final OBS 27 release used on Windows 7. Its `plugins/win-wasapi/win-wasapi.cpp` path does three relevant things:
+
+1. Calls `IAudioClient::GetMixFormat()` and initializes loopback with that native format.
+2. Explicitly polls every 10 ms because its source says Windows 7 does not wake for LOOPBACK.
+3. Primes a silent render buffer to prevent the endpoint stream from stopping during silence.
+
+Apollo already had timer polling and now has a stronger continuous silent render clock. The remaining difference was native-format capture. The Win7 profile now prefers the exact 32-bit-float native mix format and performs stateful interleaved linear sample-rate conversion inside Apollo when the endpoint is not 48 kHz. The Windows 10/11 capture path is unchanged.
+
+OBS 27.2.4 also contains hotfix commit `b718aa41f47ae893dea89e569f6533190e4409bb`, which disables its RTWQ work-queue path before Windows 10 build 15063. Apollo does not use RTWQ, so no RTWQ code or dependency was imported.
+
+Official source:
+
+- https://github.com/obsproject/obs-studio/tree/27.2.4/plugins/win-wasapi
+- https://github.com/obsproject/obs-studio/commit/b718aa41f47ae893dea89e569f6533190e4409bb
+- https://obsproject.com/blog/obs-studio-27-release-notes
+
+## Other open-source recorders/libraries checked
+
+| Project | System-audio mechanism | Different usable Win7 mechanism? |
+| - | - | - |
+| NAudio `WasapiLoopbackCapture` | WASAPI loopback on a selected render endpoint | No; same Windows audio-engine source |
+| ShareX | FFmpeg DirectShow input named `virtual-audio-capturer` | Requires a separately installed DirectShow filter |
+| `virtual-audio-capture-grabber-device` used by ShareX | Native `GetMixFormat`, timer-polled WASAPI loopback, plus a continuous silent render thread | Same mechanism now implemented directly in Apollo; its DLL is not bundled |
+| ScreenToGif current source | Current releases require modern .NET/Windows | Not a Win7 solution |
+
+No recorder contained a second undocumented Win7 API that captures the system mix independently of the Windows audio engine. The viable driver-free Win7 solution is native-format WASAPI render-endpoint loopback with polling/silent-render keepalive. The other general solution is an external virtual/DirectShow audio driver, which is intentionally not bundled.

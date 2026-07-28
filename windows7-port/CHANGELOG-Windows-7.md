@@ -43,3 +43,10 @@
 - Retained timer polling if the render clock cannot initialize.
 - Added one-shot diagnostics for no packets, all-silent packets, and non-silent packets.
 - Marked complete-frame GDI capture and tray visibility PASS after user confirmation on real Windows 7.
+
+## 2026-07-28 OBS 27.2.4 native-format audio path
+
+- Audited official OBS Studio 27.2.4 `win-wasapi`, including its Windows 7 10 ms polling path and silent render priming.
+- Changed Win7 loopback to prefer the endpoint's exact 32-bit-float `GetMixFormat()` instead of requiring the old Windows audio engine to convert directly to 48 kHz.
+- Added internal stateful sample-rate conversion to Moonlight's required 48 kHz.
+- Audited NAudio, ShareX, and `virtual-audio-capture-grabber-device`; all driver-free approaches reduce to WASAPI loopback, while ShareX's alternative requires an external DirectShow filter.

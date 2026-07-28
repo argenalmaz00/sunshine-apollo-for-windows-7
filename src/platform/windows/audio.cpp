@@ -277,7 +277,7 @@ namespace platf::audio {
     },
   };
 
-  audio_client_t make_audio_client(device_t &device, const format_t &format) {
+  audio_client_t make_audio_client(device_t &device, const format_t &format, std::uint32_t &capture_sample_rate) {
     audio_client_t audio_client;
     auto status = device->Activate(
       IID_IAudioClient,
@@ -313,7 +313,41 @@ namespace platf::audio {
 
       BOOST_LOG(info) << "Audio mixer format is "sv << mixer_waveformat->wBitsPerSample << "-bit, "sv
                       << mixer_waveformat->nSamplesPerSec << " Hz, "sv
-                      << ((mixer_waveformat->nSamplesPerSec != 48000) ? "will be resampled to 48000 by Windows"sv : "no resampling needed"sv);
+                      << ((mixer_waveformat->nSamplesPerSec != 48000) ? "will be resampled to 48000 by Apollo"sv : "no resampling needed"sv);
+
+#ifdef APOLLO_WINDOWS7_PORT
+      // OBS Studio 27.2.4's Win7-compatible win-wasapi path initializes
+      // loopback with GetMixFormat() and polls because Win7 does not wake a
+      // loopback event. Capture the native float mix here and resample to the
+      // Moonlight-required rate in sample(), outside the old Windows engine.
+      const bool native_float =
+        mixer_waveformat->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
+        (mixer_waveformat->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+         mixer_waveformat->cbSize >= 22 &&
+         reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(mixer_waveformat.get())->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+      if (native_float && mixer_waveformat->wBitsPerSample == 32 &&
+          mixer_waveformat->nChannels == format.channel_count) {
+        status = audio_client->Initialize(
+          AUDCLNT_SHAREMODE_SHARED,
+          AUDCLNT_STREAMFLAGS_LOOPBACK,
+          0,
+          0,
+          mixer_waveformat.get(),
+          nullptr
+        );
+        if (SUCCEEDED(status)) {
+          capture_sample_rate = mixer_waveformat->nSamplesPerSec;
+          BOOST_LOG(info) << "Using OBS-compatible Windows 7 native-mix-format WASAPI capture at "sv
+                          << capture_sample_rate << " Hz."sv;
+          return audio_client;
+        }
+        BOOST_LOG(warning) << "Native Win7 WASAPI mix-format initialization failed [0x"sv
+                           << util::hex(status).to_string_view() << "]; trying Apollo format conversion."sv;
+      } else {
+        BOOST_LOG(warning) << "The native Win7 mix format is not 32-bit float with the requested channel count; "
+                              "trying Apollo format conversion.";
+      }
+#endif
     }
 
     DWORD stream_flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
@@ -336,6 +370,7 @@ namespace platf::audio {
       return nullptr;
     }
 
+    capture_sample_rate = capture_waveformat.Format.nSamplesPerSec;
     BOOST_LOG(info) << "Audio capture format is "sv << logging::bracket(waveformat_to_pretty_string(capture_waveformat));
 
     return audio_client;
@@ -445,6 +480,42 @@ namespace platf::audio {
     capture_e sample(std::vector<float> &sample_out) override {
       auto sample_size = sample_out.size();
 
+#ifdef APOLLO_WINDOWS7_PORT
+      if (capture_sample_rate != output_sample_rate) {
+        const std::size_t output_frames = sample_size / channels;
+        const double ratio = static_cast<double>(capture_sample_rate) / output_sample_rate;
+        const std::size_t required_frames =
+          static_cast<std::size_t>(resample_position + (output_frames - 1) * ratio) + 2;
+        const std::size_t required_samples = required_frames * channels;
+
+        while (static_cast<std::size_t>(sample_buf_pos - std::begin(sample_buf)) < required_samples) {
+          auto capture_result = _fill_buffer();
+          if (capture_result != capture_e::ok) {
+            return capture_result;
+          }
+        }
+
+        for (std::size_t output_frame = 0; output_frame < output_frames; ++output_frame) {
+          const double source_position = resample_position + output_frame * ratio;
+          const std::size_t source_frame = static_cast<std::size_t>(source_position);
+          const float fraction = static_cast<float>(source_position - source_frame);
+          for (int channel = 0; channel < channels; ++channel) {
+            const float first = sample_buf[source_frame * channels + channel];
+            const float second = sample_buf[(source_frame + 1) * channels + channel];
+            sample_out[output_frame * channels + channel] = first + (second - first) * fraction;
+          }
+        }
+
+        const double next_position = resample_position + output_frames * ratio;
+        const std::size_t consumed_frames = static_cast<std::size_t>(next_position);
+        const std::size_t consumed_samples = consumed_frames * channels;
+        std::move(std::begin(sample_buf) + consumed_samples, sample_buf_pos, std::begin(sample_buf));
+        sample_buf_pos -= consumed_samples;
+        resample_position = next_position - consumed_frames;
+        return capture_e::ok;
+      }
+#endif
+
       // Refill the sample buffer if needed
       while (sample_buf_pos - std::begin(sample_buf) < sample_size) {
         auto capture_result = _fill_buffer();
@@ -464,6 +535,7 @@ namespace platf::audio {
     }
 
     int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, const std::wstring &preferred_device_id) {
+      output_sample_rate = sample_rate;
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
@@ -515,7 +587,7 @@ namespace platf::audio {
         }
 
         BOOST_LOG(debug) << "Trying audio format ["sv << format.name << ']';
-        audio_client = make_audio_client(device, format);
+        audio_client = make_audio_client(device, format, capture_sample_rate);
 
         if (audio_client) {
           BOOST_LOG(debug) << "Found audio format ["sv << format.name << ']';
@@ -543,8 +615,11 @@ namespace platf::audio {
         return -1;
       }
 
-      // *2 --> needs to fit double
-      sample_buf = util::buffer_t<float> {std::max(frames, frame_size) * 2 * channels_out};
+      // Keep enough raw native-rate frames for one output packet plus one
+      // interpolation frame. The factor of two also absorbs endpoint bursts.
+      const std::uint32_t resample_frames =
+        static_cast<std::uint32_t>((static_cast<std::uint64_t>(frame_size) * capture_sample_rate + sample_rate - 1) / sample_rate + 2);
+      sample_buf = util::buffer_t<float> {std::max(frames, resample_frames) * 2 * channels_out};
       sample_buf_pos = std::begin(sample_buf);
 
       status = audio_client->GetService(IID_IAudioCaptureClient, (void **) &audio_capture);
@@ -880,6 +955,9 @@ namespace platf::audio {
     std::optional<std::function<void()>> default_endpt_changed_cb;
 
     DWORD default_latency_ms {};
+    std::uint32_t capture_sample_rate {SAMPLE_RATE};
+    std::uint32_t output_sample_rate {SAMPLE_RATE};
+    double resample_position {};
 
     util::buffer_t<float> sample_buf;
     float *sample_buf_pos;
