@@ -21,17 +21,20 @@ The Win7 profile keeps networking, HTTPS/OpenSSL, Web UI, pairing, process launc
 
 ## Weighted functionality
 
-The previous build was tested on real Windows 7 SP1 x64: startup, Web UI, client acceptance and application listing worked, while capture and configured commands failed. The rebuilt release addresses the exact logged failures, but those paths require another real-Win7 run. No percentage is reported before capture/latency/FPS benchmarks; assigning a numeric value now would violate the measurable-evidence requirement.
+The stable build was tested on real Windows 7 SP1 x64. The user confirms startup,
+Web UI, pairing, application launch, input, complete-frame streaming, cursor, tray,
+and system audio on the client. No arbitrary percentage is reported without
+repeatable latency/FPS/quality benchmarks.
 
 | Подсистема | Вес | Сохранено | Вклад |
 | - | -: | -: | -: |
-| Сетевой стриминг | 20% | Control plane/client acceptance confirmed; media stream requires retest | Не измерено |
+| Сетевой стриминг | 20% | PASS: stable media streaming confirmed on real Win7 | Не измерено |
 | Захват изображения | 20% | PASS on real Win7: stable complete-frame GDI streaming confirmed by user | Не измерено |
 | Аппаратное кодирование | 15% | Требуется GPU/driver test | Не измерено |
-| Аудио | 10% | Previous binary FAIL; documented Win7 render-clock workaround built, retest required | Не измерено |
-| Управление | 10% | Keyboard/mouse retained; touch/pen mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
+| Аудио | 10% | PASS: system audio reaches the Moonlight client | Не измерено |
+| Управление | 10% | PASS for keyboard/mouse; touch mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
 | Web UI и pairing | 10% | Web UI and client acceptance confirmed on real Win7 | Не измерено |
-| Запуск приложений | 5% | Application list confirmed; command launch fallback rebuilt and requires retest | Не измерено |
+| Запуск приложений | 5% | PASS on the tested real-Win7 workflow | Не измерено |
 | Виртуальный дисплей | 5% | 0% | 0% |
 | Дополнительные функции | 5% | Требуется тестирование | Не измерено |
 
@@ -55,7 +58,7 @@ No percentage is assigned to touch fidelity or latency without measurements on a
 - `GetHostNameW` and `GetDpiForSystem` loader failures are absent from rebuilt PE imports.
 - Web UI, HTTPS startup, client acceptance and application listing were observed on real Windows 7.
 - The display failure originated in `QueryDisplayConfig`/DXGI discovery, followed by rejection of the YUV444 `SV_ViewportArrayIndex` shader. Both paths are avoided in the Win7 profile.
-- GDI capture and encoder startup are confirmed working on real Windows 7, including complete Explorer icon movement updates. Audio remains unconfirmed for the new render-clock binary.
+- GDI capture and encoder startup are confirmed working on real Windows 7, including complete Explorer icon movement updates. Native-format WASAPI system audio is confirmed working on the Moonlight client.
 - Missing ViGEmBus is now non-fatal and disables only virtual gamepad support.
 
 ## Final Win7 build policy (2026-07-28)
@@ -69,4 +72,17 @@ The Web UI contains PIN pairing but no OTP controls, no online release/version c
 
 ## Confirmed real-Win7 status (2026-07-28)
 
-The user confirms that the optimized complete-frame GDI capture and Explorer tray icon now work on the real Windows 7 host. These items are marked PASS. The preceding audio build still produced no client sound. The new audio path implements Microsoft's pre-Windows-10-1703 silent event-driven render-stream clock, retains timer polling as a fallback, and logs whether the endpoint yields no packets, silent packets, or non-silent packets. See `audio-capture-windows7.md`.
+The user confirms that the optimized complete-frame GDI capture, Explorer tray
+icon, and native-format WASAPI client audio work on the real Windows 7 host.
+These items are marked PASS. The audio path implements Microsoft's
+pre-Windows-10-1703 silent render-stream clock, retains timer polling as a
+fallback, and converts the endpoint's native sample rate to Moonlight's 48 kHz.
+See `audio-capture-windows7.md`.
+
+## Stable release confirmation (2026-07-28)
+
+The user reports that the final `54298570` build works stably with both the
+previously repaired video/tray paths and the new system-audio path. Docker build,
+checksums, and recursive PE audit also pass. This confirms the core physical-display
+Moonlight streaming workflow on the tested Windows 7 SP1 x64 host. It does not
+make SudoVDA, HDR, AV1, or untested hardware/driver combinations supported.

@@ -1,6 +1,9 @@
 # Test results
 
-The user tested the current port on a real Windows 7 SP1 x64 system. Docker/Wine results are build validation only. The user confirms stable streaming, complete screen updates (including moved Explorer icons), and a visible tray icon. Audio remains the active failure.
+The user tested the current port on a real Windows 7 SP1 x64 system. Docker/Wine
+results are build validation only. The user confirms stable streaming, complete
+screen updates (including moved Explorer icons), a visible tray icon, and system
+audio on the Moonlight client.
 
 | Test | Status | Evidence / limitation |
 | - | - | - |
@@ -12,13 +15,13 @@ The user tested the current port on a real Windows 7 SP1 x64 system. Docker/Wine
 | Web UI / HTTPS | PASS | User reports that the site works on real Win7; log shows the HTTPS control plane started |
 | Client connection / pairing | PASS | User reports that Apollo accepts clients on real Win7 |
 | Application list | PASS | User reports that the game/application list is available on real Win7 |
-| Application launch / command scripts | NOT TESTED | Previous build did not execute the configured script. Win7 process creation now avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST`; the rebuilt binary needs a real-Win7 retest |
-| Keyboard / mouse | PARTIAL | Mouse touch state/normalization/reset unit tests pass under Wine; real interactive Win7 input remains NOT TESTED |
+| Application launch / command scripts | PASS | User confirms the repaired stable workflow on real Win7; process creation avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST` |
+| Keyboard / mouse | PASS | User confirms normal interactive input on real Win7; touch state/normalization/reset tests also pass under Wine |
 | Virtual gamepad | NOT SUPPORTED ON TEST SYSTEM | ViGEmBus is not installed. Apollo now logs one non-fatal warning and leaves keyboard/mouse available |
-| System audio / stereo / A/V sync | FAIL | Real Win7 stream has no sound. A documented pre-1703 silent-render-clock workaround is now built; exact binary requires retest |
+| System audio / stereo | PASS | User confirms that the native-format OBS-derived WASAPI build sends system audio to the Moonlight client |
 | Physical-display discovery | PASS | Confirmed by the user on real Windows 7 |
 | GDI BitBlt capture | PASS | User confirms stable high-quality streaming and complete screen updates on real Windows 7 |
-| H.264 software encoding | NOT TESTED | Incompatible `SV_ViewportArrayIndex` shader is excluded in the rebuilt Win7 profile; capture/stream benchmark still required |
+| H.264 software encoding | PASS | Stable high-quality stream confirmed by the user; no formal FPS/latency benchmark recorded |
 | NVENC / AMF / Intel QSV / HEVC | NOT TESTED | Requires compatible physical GPU, Win7 driver and client |
 | Virtual display | NOT SUPPORTED ON WINDOWS 7 | SudoVDA uses IddCx/UMDF 2.25 |
 | HDR / AV1 | NOT SUPPORTED ON WINDOWS 7 | Win7 desktop/capture and current driver constraints |
@@ -97,4 +100,13 @@ The Win7 profile now probes only the software encoder because the GDI system-mem
 - Native `GetMixFormat()` Win7 loopback path: **COMPILE PASS**.
 - Apollo-side conversion from native rate to Moonlight 48 kHz: **COMPILE PASS**.
 - Existing Windows 10/11 code path remains conditionally unchanged.
-- Real Windows 7 client audio: **NOT TESTED for this exact binary**.
+- Real Windows 7 client audio: **PASS**, confirmed by the user with this build.
+
+## Stable user acceptance (2026-07-28)
+
+- Startup, Web UI, PIN pairing and application launch: **PASS**.
+- Complete-frame GDI streaming, cursor and tray: **PASS**.
+- Native-format WASAPI system audio on the Moonlight client: **PASS**.
+- Full portable-folder SHA-256 verification: **PASS**.
+- Recursive PE audit: **PASS**, 6 files and 0 unsupported imports.
+- SudoVDA virtual display and HDR: **NOT SUPPORTED ON WINDOWS 7**.

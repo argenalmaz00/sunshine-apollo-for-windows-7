@@ -1,4 +1,17 @@
-# Apollo
+# Apollo for Windows 7 SP1 x64 — stable unofficial port
+
+> [!IMPORTANT]
+> This branch is an unofficial Windows 7 port of the official
+> [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo) project.
+> The completed portable build, Docker build instructions, verified feature
+> matrix, WinAPI replacement table, and known limitations are documented in
+> [WINDOWS7-STABLE.md](WINDOWS7-STABLE.md).
+>
+> Real Windows 7 SP1 x64 testing confirms startup, HTTPS Web UI, PIN pairing,
+> application listing and launch, keyboard/mouse control, stable full-frame
+> streaming, cursor capture, tray icon, and client system audio.
+
+# Upstream Apollo
 
 Apollo is a self-hosted desktop stream host for [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android). Offering low latency, native client resolution, cloud gaming server capabilities with support for AMD, Intel, and Nvidia GPUs for hardware encoding. Software encoding is also available. A web UI is provided to allow configuration and client pairing from your favorite web browser. Pair from the local server or any mobile device.
 

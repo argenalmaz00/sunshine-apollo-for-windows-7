@@ -1,5 +1,14 @@
 # Windows 7 port changes
 
+## Stable release — 2026-07-28
+
+- Marked the `54298570` native-format audio build stable after the user confirmed
+  video, complete screen updates, cursor, tray, pairing, application launch, and
+  system audio on a real Windows 7 SP1 x64 host.
+- Docker build, portable checksums, and recursive PE import audit pass.
+- Added a root stable-release guide and consolidated the original-versus-Win7
+  replacement table and known limitations.
+
 - Added isolated `APOLLO_WINDOWS7_PORT` CMake profile.
 - Added centralized Win7 API compatibility helpers.
 - Added GDI BitBlt system-memory capture fallback.

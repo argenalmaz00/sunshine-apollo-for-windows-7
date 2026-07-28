@@ -59,10 +59,10 @@ non-silent loopback packets were received.
 
 ## Current validation status
 
-Compilation and PE-import validation can be completed in Docker. Actual non-silent
-capture remains **NOT TESTED for the new binary** until it is streamed on the user's
-real Windows 7 SP1 x64 host. Tray visibility and complete GDI screen updates are
-**PASS on real Windows 7**, confirmed by the user.
+Compilation and PE-import validation completed successfully in Docker. The user
+tested the exact native-format build on real Windows 7 SP1 x64 and confirmed that
+non-silent system audio is received by the Moonlight client. System audio, tray
+visibility, and complete GDI screen updates are **PASS on real Windows 7**.
 
 
 ## OBS Studio 27.2.4 source comparison
