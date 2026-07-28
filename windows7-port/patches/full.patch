@@ -11,8 +11,142 @@ index 64174272..ab72b07e 100644
  gh-pages-template/
  scripts/
  tools/
+diff --git a/README.md b/README.md
+index 2011e40d..bd2a4e1a 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,17 @@
+-# Apollo
++# Apollo for Windows 7 SP1 x64 — stable unofficial port
++
++> [!IMPORTANT]
++> This branch is an unofficial Windows 7 port of the official
++> [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo) project.
++> The completed portable build, Docker build instructions, verified feature
++> matrix, WinAPI replacement table, and known limitations are documented in
++> [WINDOWS7-STABLE.md](WINDOWS7-STABLE.md).
++>
++> Real Windows 7 SP1 x64 testing confirms startup, HTTPS Web UI, PIN pairing,
++> application listing and launch, keyboard/mouse control, stable full-frame
++> streaming, cursor capture, tray icon, and client system audio.
++
++# Upstream Apollo
+ 
+ Apollo is a self-hosted desktop stream host for [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android). Offering low latency, native client resolution, cloud gaming server capabilities with support for AMD, Intel, and Nvidia GPUs for hardware encoding. Software encoding is also available. A web UI is provided to allow configuration and client pairing from your favorite web browser. Pair from the local server or any mobile device.
+ 
+diff --git a/WINDOWS7-STABLE.md b/WINDOWS7-STABLE.md
+new file mode 100644
+index 00000000..b99592dc
+--- /dev/null
++++ b/WINDOWS7-STABLE.md
+@@ -0,0 +1,105 @@
++# Apollo for Windows 7 SP1 x64 — stable unofficial port
++
++This repository contains an unofficial compatibility port of the official
++[ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo) project. It
++does not claim or imply official Windows 7 support.
++
++## Stable release
++
++- Upstream base: `adc5c5a0bd80831ce495434bb16aee2cd4175fb8`
++- Stable Win7 source commit: `54298570aad3b489054468deb2b298f54b4aaa42`
++- Source version: `v0.4.8-28-g54298570`
++- Target: Windows 7 SP1 x64
++- Runtime: native Windows 7 APIs; no Extended Kernel or system-DLL replacement
++- Portable executable: `release/windows7-x64/Apollo.exe`
++- Apollo.exe SHA-256:
++  `a87b8142a05d3c51ba53f561bdfaddeb323f08a409e29d92f91c0a72ee9be065`
++
++The user tested this exact release on real Windows 7 SP1 x64 and confirmed that
++video streaming, complete screen updates, cursor, tray icon, and system audio on
++the Moonlight client work stably.
++
++## Confirmed functionality
++
++| Function | Status on real Windows 7 | Notes |
++| - | - | - |
++| Native process startup | PASS | No missing-entry-point loader errors |
++| HTTPS Web UI | PASS | Certificate verification remains enabled |
++| PIN pairing | PASS | Pairing crash fixed and regression-tested |
++| Application list and launch | PASS | Win7-compatible process/job path |
++| Keyboard and mouse | PASS | Existing Apollo input path retained |
++| Touch and pen | PARTIAL | Single-contact mouse fallback; optional external Virtual HID adapter |
++| Physical display capture | PASS | Persistent full-frame GDI BitBlt backend |
++| Cursor and Explorer composition | PASS | Cursor overlay and `CAPTUREBLT`/DWM synchronization |
++| H.264 software streaming | PASS | Confirmed stable by the user |
++| System audio on client | PASS | Native-format WASAPI loopback, 10 ms polling, silent render clock, 48 kHz conversion |
++| Tray icon | PASS | Works for the interactive Apollo process |
++| Display reconnect | PARTIAL | Implemented; topology/lock scenarios not exhaustively tested |
++| Virtual gamepad | OPTIONAL | Requires a compatible installed ViGEmBus |
++| Built-in SudoVDA virtual display | NOT SUPPORTED | IddCx/UMDF driver architecture is unavailable on Windows 7 |
++| HDR / AV1 | NOT SUPPORTED | Explicitly disabled in the Win7 profile |
++
++## Main replacements relative to upstream Apollo
++
++| Original Apollo technology/API | Windows 7 implementation | Difference |
++| - | - | - |
++| Windows Graphics Capture | GDI `BitBlt` full-frame capture | Software/system-memory capture; no WGC |
++| DXGI Desktop Duplication | Physical-display GDI backend | No GPU zero-copy capture |
++| DXGI/DisplayConfig-only discovery | `EnumDisplayDevicesW`, `EnumDisplaySettingsExW`, `CreateDCW` | Physical displays only |
++| `GetDpiForSystem` | Dynamic lookup, then `GetDeviceCaps(LOGPIXELSX)` | Legacy system DPI fallback |
++| `GetHostNameW` | `gethostname` plus UTF-16/UTF-8 conversion | Same host-discovery purpose |
++| `SetDefaultDllDirectories` | Dynamic lookup, then `SetDllDirectoryW(L"")` | Less granular legacy DLL-search hardening |
++| `WaitOnAddress` through Boost | Generic Boost wait backend | Possible unmeasured synchronization overhead |
++| Synthetic Pointer touch APIs | Dynamic lookup; Virtual HID adapter; `SendInput` mouse fallback | Mouse mode supports one contact |
++| Modern process attribute list | `CreateProcessW`, Job Object assignment, `ResumeThread` | Job assignment occurs after creation |
++| Event-driven modern loopback | Win7 WASAPI polling plus silent render clock | Driver-free Win7 system-mix capture |
++| Forced 48 kHz endpoint format | Native `GetMixFormat()` plus Apollo resampling to 48 kHz | Linear conversion for non-48-kHz devices |
++| SudoVDA/IddCx virtual display | Safe unavailable stub and physical monitor | Built-in virtual display is absent |
++| HDR negotiation | Forced SDR | HDR is unavailable |
++
++The complete per-function table is in
++[`windows7-port/reports/replaced-functions.md`](windows7-port/reports/replaced-functions.md).
++Disabled features are documented in
++[`windows7-port/reports/disabled-features.md`](windows7-port/reports/disabled-features.md).
++
++## Building
++
++```bash
++docker build -f docker/windows7/Dockerfile -t apollo-win7-builder .
++docker run --rm \
++  -v "$PWD:/src" \
++  -v "$PWD/release:/release" \
++  -e APOLLO_BUILD_JOBS="$(nproc)" \
++  apollo-win7-builder
++```
++
++The build creates `release/windows7-x64/`, checks every packaged PE file, fails
++on unsupported Windows imports, and generates `SHA256SUMS`.
++
++## Installation
++
++1. Copy the complete `release/windows7-x64/` directory to Windows 7.
++2. Stop and remove any older Apollo instance before replacing its files.
++3. Run `Apollo.exe` interactively, or install the service with the supplied scripts.
++4. Keep an active physical playback endpoint enabled for system-audio loopback.
++5. Open the local HTTPS Web UI and pair the Moonlight/Artemis client.
++
++No virtual display or virtual audio driver is bundled. Standard system audio is
++captured from the active Windows render endpoint and transmitted to the client.
++
++## Validation
++
++- Docker/MinGW-w64 configure and native link: PASS
++- Web UI production build: PASS
++- Touch backend CTest: PASS
++- Pairing regression tests: PASS, 9/9
++- Recursive PE audit: PASS, 6 files, 0 unsupported imports
++- SHA-256 verification of the portable directory: PASS
++- Real Windows 7 SP1 x64 video, cursor, tray, pairing and client audio: PASS
++
++More detail:
++
++- [`compatibility-report.md`](windows7-port/reports/compatibility-report.md)
++- [`test-results.md`](windows7-port/reports/test-results.md)
++- [`audio-capture-windows7.md`](windows7-port/reports/audio-capture-windows7.md)
++- [`CHANGELOG-Windows-7.md`](windows7-port/CHANGELOG-Windows-7.md)
 diff --git a/cmake/compile_definitions/windows.cmake b/cmake/compile_definitions/windows.cmake
-index 7fe81436..6d35003d 100644
+index 7fe81436..2eaa71e8 100644
 --- a/cmake/compile_definitions/windows.cmake
 +++ b/cmake/compile_definitions/windows.cmake
 @@ -6,6 +6,12 @@ enable_language(RC)
@@ -28,15 +162,22 @@ index 7fe81436..6d35003d 100644
  # gcc complains about misleading indentation in some mingw includes
  list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-misleading-indentation)
  
-@@ -57,7 +63,6 @@ set(PLATFORM_TARGET_FILES
+@@ -57,14 +63,9 @@ set(PLATFORM_TARGET_FILES
          "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"
          "${CMAKE_SOURCE_DIR}/src/platform/windows/display_vram.cpp"
          "${CMAKE_SOURCE_DIR}/src/platform/windows/display_ram.cpp"
 -        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp"
          "${CMAKE_SOURCE_DIR}/src/platform/windows/audio.cpp"
-         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
-         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
-@@ -72,6 +77,40 @@ set(PLATFORM_TARGET_FILES
+-        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
+-        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/utils.h"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/utils.cpp"
+-        "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda-ioctl.h"
+-        "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda.h"
+         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/src/ViGEmClient.cpp"
+         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/Client.h"
+         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/Common.h"
+@@ -72,6 +73,47 @@ set(PLATFORM_TARGET_FILES
          "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/km/BusShared.h"
          ${NVPREFS_FILES})
  
@@ -53,9 +194,16 @@ index 7fe81436..6d35003d 100644
 +    list(APPEND PLATFORM_TARGET_FILES
 +            "${CMAKE_SOURCE_DIR}/src/platform/windows/win7_compat.h"
 +            "${CMAKE_SOURCE_DIR}/src/platform/windows/win7_compat.cpp"
-+            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_gdi.cpp")
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_gdi.cpp"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display_win7_stub.cpp")
 +else()
-+    list(APPEND PLATFORM_TARGET_FILES "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp")
++    list(APPEND PLATFORM_TARGET_FILES
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
++            "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda-ioctl.h"
++            "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda.h")
 +endif()
 +
 +# Wine invokes the native Windows Ninja through cmd.exe. CMake otherwise emits
@@ -77,7 +225,7 @@ index 7fe81436..6d35003d 100644
  set(OPENSSL_LIBRARIES
          libssl.a
          libcrypto.a)
-@@ -92,13 +131,19 @@ list(PREPEND PLATFORM_LIBRARIES
+@@ -92,13 +134,22 @@ list(PREPEND PLATFORM_LIBRARIES
          ntdll
          setupapi
          shlwapi
@@ -92,6 +240,9 @@ index 7fe81436..6d35003d 100644
 +endif()
 +
  if(SUNSHINE_ENABLE_TRAY)
++    # Force the compile definition as well as the source file. Some cached Win7
++    # configurations retained SUNSHINE_TRAY=0 even when the option was enabled.
++    set(SUNSHINE_TRAY 1)
      list(APPEND PLATFORM_TARGET_FILES
              "${CMAKE_SOURCE_DIR}/third-party/tray/src/tray_windows.c")
 +else()
@@ -331,10 +482,10 @@ index 00000000..f12a1644
 +runtime, UCRT dependency, or unresolved non-system DLL.
 diff --git a/docker/windows7/build.sh b/docker/windows7/build.sh
 new file mode 100755
-index 00000000..879c9f18
+index 00000000..1aca7c48
 --- /dev/null
 +++ b/docker/windows7/build.sh
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,42 @@
 +#!/usr/bin/env bash
 +set -euo pipefail
 +SRC=${SRC:-/src}; OUT=${OUT:-/release/windows7-x64}; MINGW=/opt/msys64/mingw64/bin
@@ -343,6 +494,17 @@ index 00000000..879c9f18
 +rm -rf -- "$SRC/build-win7"
 +mkdir -p "$OUT/reports" "$OUT/licenses" "$OUT/config" "$OUT/scripts" "$SRC/build-win7"
 +cd "$SRC"
++
++apply_submodule_patch() {
++  local submodule=$1 patch_file=$2
++  if git -c safe.directory="$submodule" -C "$submodule" apply --reverse --check "$patch_file" >/dev/null 2>&1; then
++    return 0
++  fi
++  git -c safe.directory="$submodule" -C "$submodule" apply --check "$patch_file"
++  git -c safe.directory="$submodule" -C "$submodule" apply "$patch_file"
++}
++apply_submodule_patch "$SRC/third-party/libdisplaydevice" "$SRC/windows7-port/patches/libdisplaydevice-windows7.patch"
++apply_submodule_patch "$SRC/third-party/tray" "$SRC/windows7-port/patches/tray-windows7.patch"
 +npm install --ignore-scripts --no-package-lock --no-audit --no-fund
 +SUNSHINE_SOURCE_ASSETS_DIR="$SRC/src_assets" SUNSHINE_ASSETS_DIR="$SRC/build-win7" npm run build
 +mkdir -p "$SRC/build-win7/_deps/boost-src"
@@ -413,10 +575,10 @@ index 00000000..7a0ef660
 +  target.unlink()
 diff --git a/docker/windows7/pe_audit.py b/docker/windows7/pe_audit.py
 new file mode 100755
-index 00000000..9428b1ab
+index 00000000..2e599f1e
 --- /dev/null
 +++ b/docker/windows7/pe_audit.py
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,48 @@
 +#!/usr/bin/env python3
 +import pathlib, sys
 +import pefile
@@ -434,8 +596,9 @@ index 00000000..9428b1ab
 +}
 +# System DLLs present in a normal Win7 SP1 x64 installation. Runtime libraries
 +# intentionally must be shipped beside Apollo and are therefore not listed.
-+system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
++system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll ntoskrnl portcls newdev mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
 +system = {x + '.dll' for x in system}
++system.update({'ntoskrnl.exe', 'portcls.sys'})
 +imports_lines=[]; dep_lines=[]; problems=[]
 +local_names={p.name.lower() for p in pe_files}
 +for path in pe_files:
@@ -630,10 +793,91 @@ index ef5f6fe8..fab06668 100644
      } else {
        tree.put("root.paired", 0);
 diff --git a/src/platform/windows/audio.cpp b/src/platform/windows/audio.cpp
-index 69a0b2ff..f47d8554 100644
+index 69a0b2ff..5f17fd4f 100644
 --- a/src/platform/windows/audio.cpp
 +++ b/src/platform/windows/audio.cpp
-@@ -345,9 +345,19 @@ namespace platf::audio {
+@@ -218,6 +218,7 @@ namespace platf::audio {
+   using collection_t = util::safe_ptr<IMMDeviceCollection, Release<IMMDeviceCollection>>;
+   using audio_client_t = util::safe_ptr<IAudioClient, Release<IAudioClient>>;
+   using audio_capture_t = util::safe_ptr<IAudioCaptureClient, Release<IAudioCaptureClient>>;
++  using audio_render_t = util::safe_ptr<IAudioRenderClient, Release<IAudioRenderClient>>;
+   using wave_format_t = util::safe_ptr<WAVEFORMATEX, co_task_free<WAVEFORMATEX>>;
+   using wstring_t = util::safe_ptr<WCHAR, co_task_free<WCHAR>>;
+   using handle_t = util::safe_ptr_v2<void, BOOL, CloseHandle>;
+@@ -276,7 +277,7 @@ namespace platf::audio {
+     },
+   };
+ 
+-  audio_client_t make_audio_client(device_t &device, const format_t &format) {
++  audio_client_t make_audio_client(device_t &device, const format_t &format, std::uint32_t &capture_sample_rate) {
+     audio_client_t audio_client;
+     auto status = device->Activate(
+       IID_IAudioClient,
+@@ -312,13 +313,52 @@ namespace platf::audio {
+ 
+       BOOST_LOG(info) << "Audio mixer format is "sv << mixer_waveformat->wBitsPerSample << "-bit, "sv
+                       << mixer_waveformat->nSamplesPerSec << " Hz, "sv
+-                      << ((mixer_waveformat->nSamplesPerSec != 48000) ? "will be resampled to 48000 by Windows"sv : "no resampling needed"sv);
++                      << ((mixer_waveformat->nSamplesPerSec != 48000) ? "will be resampled to 48000 by Apollo"sv : "no resampling needed"sv);
++
++#ifdef APOLLO_WINDOWS7_PORT
++      // OBS Studio 27.2.4's Win7-compatible win-wasapi path initializes
++      // loopback with GetMixFormat() and polls because Win7 does not wake a
++      // loopback event. Capture the native float mix here and resample to the
++      // Moonlight-required rate in sample(), outside the old Windows engine.
++      const bool native_float =
++        mixer_waveformat->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
++        (mixer_waveformat->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
++         mixer_waveformat->cbSize >= 22 &&
++         reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(mixer_waveformat.get())->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
++      if (native_float && mixer_waveformat->wBitsPerSample == 32 &&
++          mixer_waveformat->nChannels == format.channel_count) {
++        status = audio_client->Initialize(
++          AUDCLNT_SHAREMODE_SHARED,
++          AUDCLNT_STREAMFLAGS_LOOPBACK,
++          0,
++          0,
++          mixer_waveformat.get(),
++          nullptr
++        );
++        if (SUCCEEDED(status)) {
++          capture_sample_rate = mixer_waveformat->nSamplesPerSec;
++          BOOST_LOG(info) << "Using OBS-compatible Windows 7 native-mix-format WASAPI capture at "sv
++                          << capture_sample_rate << " Hz."sv;
++          return audio_client;
++        }
++        BOOST_LOG(warning) << "Native Win7 WASAPI mix-format initialization failed [0x"sv
++                           << util::hex(status).to_string_view() << "]; trying Apollo format conversion."sv;
++      } else {
++        BOOST_LOG(warning) << "The native Win7 mix format is not 32-bit float with the requested channel count; "
++                              "trying Apollo format conversion.";
++      }
++#endif
+     }
+ 
++    DWORD stream_flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
++                         AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
++#ifndef APOLLO_WINDOWS7_PORT
++    stream_flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
++#endif
++
+     status = audio_client->Initialize(
+       AUDCLNT_SHAREMODE_SHARED,
+-      AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+-        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,  // Enable automatic resampling to 48 KHz
++      stream_flags,  // Enable automatic resampling to 48 KHz
+       0,
+       0,
+       (LPWAVEFORMATEX) &capture_waveformat,
+@@ -330,6 +370,7 @@ namespace platf::audio {
+       return nullptr;
+     }
+ 
++    capture_sample_rate = capture_waveformat.Format.nSamplesPerSec;
+     BOOST_LOG(info) << "Audio capture format is "sv << logging::bracket(waveformat_to_pretty_string(capture_waveformat));
+ 
+     return audio_client;
+@@ -345,9 +386,19 @@ namespace platf::audio {
      );
  
      if (FAILED(status)) {
@@ -655,8 +899,489 @@ index 69a0b2ff..f47d8554 100644
      }
  
      return device;
+@@ -429,6 +480,42 @@ namespace platf::audio {
+     capture_e sample(std::vector<float> &sample_out) override {
+       auto sample_size = sample_out.size();
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++      if (capture_sample_rate != output_sample_rate) {
++        const std::size_t output_frames = sample_size / channels;
++        const double ratio = static_cast<double>(capture_sample_rate) / output_sample_rate;
++        const std::size_t required_frames =
++          static_cast<std::size_t>(resample_position + (output_frames - 1) * ratio) + 2;
++        const std::size_t required_samples = required_frames * channels;
++
++        while (static_cast<std::size_t>(sample_buf_pos - std::begin(sample_buf)) < required_samples) {
++          auto capture_result = _fill_buffer();
++          if (capture_result != capture_e::ok) {
++            return capture_result;
++          }
++        }
++
++        for (std::size_t output_frame = 0; output_frame < output_frames; ++output_frame) {
++          const double source_position = resample_position + output_frame * ratio;
++          const std::size_t source_frame = static_cast<std::size_t>(source_position);
++          const float fraction = static_cast<float>(source_position - source_frame);
++          for (int channel = 0; channel < channels; ++channel) {
++            const float first = sample_buf[source_frame * channels + channel];
++            const float second = sample_buf[(source_frame + 1) * channels + channel];
++            sample_out[output_frame * channels + channel] = first + (second - first) * fraction;
++          }
++        }
++
++        const double next_position = resample_position + output_frames * ratio;
++        const std::size_t consumed_frames = static_cast<std::size_t>(next_position);
++        const std::size_t consumed_samples = consumed_frames * channels;
++        std::move(std::begin(sample_buf) + consumed_samples, sample_buf_pos, std::begin(sample_buf));
++        sample_buf_pos -= consumed_samples;
++        resample_position = next_position - consumed_frames;
++        return capture_e::ok;
++      }
++#endif
++
+       // Refill the sample buffer if needed
+       while (sample_buf_pos - std::begin(sample_buf) < sample_size) {
+         auto capture_result = _fill_buffer();
+@@ -447,11 +534,11 @@ namespace platf::audio {
+       return capture_e::ok;
+     }
+ 
+-    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out) {
++    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, const std::wstring &preferred_device_id) {
++      output_sample_rate = sample_rate;
+       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
+       if (!audio_event) {
+         BOOST_LOG(error) << "Couldn't create Event handle"sv;
+-
+         return -1;
+       }
+ 
+@@ -478,10 +565,19 @@ namespace platf::audio {
+         return -1;
+       }
+ 
+-      auto device = default_device(device_enum);
++      if (!preferred_device_id.empty()) {
++        status = device_enum->GetDevice(preferred_device_id.c_str(), &device);
++        if (FAILED(status)) {
++          BOOST_LOG(warning) << "Couldn't open selected audio endpoint directly [0x"sv
++                             << util::hex(status).to_string_view() << "], falling back to default endpoint."sv;
++        } else {
++          BOOST_LOG(info) << "Capturing the selected audio endpoint directly through WASAPI loopback."sv;
++        }
++      }
+       if (!device) {
+-        return -1;
++        device = default_device(device_enum);
+       }
++      if (!device) return -1;
+ 
+       for (const auto &format : formats) {
+         if (format.channel_count != channels_out) {
+@@ -491,7 +587,7 @@ namespace platf::audio {
+         }
+ 
+         BOOST_LOG(debug) << "Trying audio format ["sv << format.name << ']';
+-        audio_client = make_audio_client(device, format);
++        audio_client = make_audio_client(device, format, capture_sample_rate);
+ 
+         if (audio_client) {
+           BOOST_LOG(debug) << "Found audio format ["sv << format.name << ']';
+@@ -507,7 +603,9 @@ namespace platf::audio {
+ 
+       REFERENCE_TIME default_latency;
+       audio_client->GetDevicePeriod(&default_latency, nullptr);
+-      default_latency_ms = default_latency / 1000;
++      // REFERENCE_TIME is measured in 100 ns units. The previous /1000
++      // conversion made a typical 10 ms period become 100 ms.
++      default_latency_ms = std::max<DWORD>(1, static_cast<DWORD>(default_latency / 10000));
+ 
+       std::uint32_t frames;
+       status = audio_client->GetBufferSize(&frames);
+@@ -517,8 +615,11 @@ namespace platf::audio {
+         return -1;
+       }
+ 
+-      // *2 --> needs to fit double
+-      sample_buf = util::buffer_t<float> {std::max(frames, frame_size) * 2 * channels_out};
++      // Keep enough raw native-rate frames for one output packet plus one
++      // interpolation frame. The factor of two also absorbs endpoint bursts.
++      const std::uint32_t resample_frames =
++        static_cast<std::uint32_t>((static_cast<std::uint64_t>(frame_size) * capture_sample_rate + sample_rate - 1) / sample_rate + 2);
++      sample_buf = util::buffer_t<float> {std::max(frames, resample_frames) * 2 * channels_out};
+       sample_buf_pos = std::begin(sample_buf);
+ 
+       status = audio_client->GetService(IID_IAudioCaptureClient, (void **) &audio_capture);
+@@ -528,12 +629,19 @@ namespace platf::audio {
+         return -1;
+       }
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+       status = audio_client->SetEventHandle(audio_event.get());
+       if (FAILED(status)) {
+         BOOST_LOG(error) << "Couldn't set event handle [0x"sv << util::hex(status).to_string_view() << ']';
+-
+         return -1;
+       }
++#else
++      if (init_win7_render_clock()) {
++        BOOST_LOG(info) << "Using Windows 7 WASAPI loopback with an event-driven silent render clock."sv;
++      } else {
++        BOOST_LOG(warning) << "The Windows 7 render clock could not be initialized; using timer-driven WASAPI loopback."sv;
++      }
++#endif
+ 
+       {
+         DWORD task_index = 0;
+@@ -562,12 +670,115 @@ namespace platf::audio {
+         audio_client->Stop();
+       }
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++      if (render_clock_client) {
++        render_clock_client->Stop();
++      }
++#endif
++
+       if (mmcss_task_handle) {
+         AvRevertMmThreadCharacteristics(mmcss_task_handle);
+       }
+     }
+ 
+   private:
++#ifdef APOLLO_WINDOWS7_PORT
++    bool init_win7_render_clock() {
++      HRESULT status = device->Activate(
++        IID_IAudioClient,
++        CLSCTX_ALL,
++        nullptr,
++        reinterpret_cast<void **>(&render_clock_client)
++      );
++      if (FAILED(status)) {
++        BOOST_LOG(warning) << "Couldn't activate the Win7 audio render clock [0x"sv
++                           << util::hex(status).to_string_view() << ']';
++        return false;
++      }
++
++      wave_format_t mix_format;
++      status = render_clock_client->GetMixFormat(&mix_format);
++      if (FAILED(status)) {
++        BOOST_LOG(warning) << "Couldn't get the Win7 render clock format [0x"sv
++                           << util::hex(status).to_string_view() << ']';
++        render_clock_client.reset();
++        return false;
++      }
++
++      status = render_clock_client->Initialize(
++        AUDCLNT_SHAREMODE_SHARED,
++        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
++        0,
++        0,
++        mix_format.get(),
++        nullptr
++      );
++      if (FAILED(status)) {
++        BOOST_LOG(warning) << "Couldn't initialize the Win7 render clock [0x"sv
++                           << util::hex(status).to_string_view() << ']';
++        render_clock_client.reset();
++        return false;
++      }
++
++      status = render_clock_client->SetEventHandle(audio_event.get());
++      if (FAILED(status) ||
++          FAILED(render_clock_client->GetBufferSize(&render_clock_buffer_frames)) ||
++          FAILED(render_clock_client->GetService(
++            IID_IAudioRenderClient,
++            reinterpret_cast<void **>(&render_clock)
++          ))) {
++        BOOST_LOG(warning) << "Couldn't configure the Win7 render clock [0x"sv
++                           << util::hex(status).to_string_view() << ']';
++        render_clock.reset();
++        render_clock_client.reset();
++        return false;
++      }
++
++      BYTE *buffer = nullptr;
++      status = render_clock->GetBuffer(render_clock_buffer_frames, &buffer);
++      if (SUCCEEDED(status)) {
++        status = render_clock->ReleaseBuffer(render_clock_buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
++      }
++      if (FAILED(status)) {
++        BOOST_LOG(warning) << "Couldn't prime the Win7 render clock [0x"sv
++                           << util::hex(status).to_string_view() << ']';
++        render_clock.reset();
++        render_clock_client.reset();
++        return false;
++      }
++
++      status = render_clock_client->Start();
++      if (FAILED(status)) {
++        BOOST_LOG(warning) << "Couldn't start the Win7 render clock [0x"sv
++                           << util::hex(status).to_string_view() << ']';
++        render_clock.reset();
++        render_clock_client.reset();
++        return false;
++      }
++
++      return true;
++    }
++
++    void refill_win7_render_clock() {
++      if (!render_clock_client || !render_clock) {
++        return;
++      }
++
++      UINT32 padding = 0;
++      HRESULT status = render_clock_client->GetCurrentPadding(&padding);
++      if (FAILED(status) || padding >= render_clock_buffer_frames) {
++        return;
++      }
++
++      const UINT32 frames = render_clock_buffer_frames - padding;
++      BYTE *buffer = nullptr;
++      status = render_clock->GetBuffer(frames, &buffer);
++      if (SUCCEEDED(status)) {
++        render_clock->ReleaseBuffer(frames, AUDCLNT_BUFFERFLAGS_SILENT);
++      }
++    }
++#endif
++
+     capture_e _fill_buffer() {
+       HRESULT status;
+ 
+@@ -593,6 +804,29 @@ namespace platf::audio {
+         return capture_e::reinit;
+       }
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++      // Before Windows 10 1703, loopback capture does not signal its own event.
++      // Microsoft documents using an event-driven render stream to wake the
++      // capture thread. If that stream cannot be created, retain timer polling.
++      if (render_clock_client) {
++        status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms * 4, FALSE);
++        if (status == WAIT_OBJECT_0) {
++          refill_win7_render_clock();
++        } else if (status == WAIT_TIMEOUT) {
++          if (!reported_clock_timeout) {
++            BOOST_LOG(warning) << "Win7 WASAPI render clock timed out; continuing with timer polling."sv;
++            reported_clock_timeout = true;
++          }
++          Sleep(std::max<DWORD>(1, default_latency_ms / 2));
++        } else {
++          BOOST_LOG(error) << "Couldn't wait for the Win7 audio render clock [0x"sv
++                           << util::hex(GetLastError()).to_string_view() << ']';
++          return capture_e::error;
++        }
++      } else {
++        Sleep(std::max<DWORD>(1, default_latency_ms / 2));
++      }
++#else
+       status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms, FALSE);
+       switch (status) {
+         case WAIT_OBJECT_0:
+@@ -603,7 +837,11 @@ namespace platf::audio {
+           BOOST_LOG(error) << "Couldn't wait for audio event: [0x"sv << util::hex(status).to_string_view() << ']';
+           return capture_e::error;
+       }
++#endif
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++      const auto packets_before_poll = packet_count;
++#endif
+       std::uint32_t packet_size {};
+       for (
+         status = audio_capture->GetNextPacketSize(&packet_size);
+@@ -642,15 +880,46 @@ namespace platf::audio {
+ 
+         if (buffer_flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+           std::fill_n(sample_buf_pos, n, 0);
++#ifdef APOLLO_WINDOWS7_PORT
++          silent_packet_count++;
++#endif
+         } else {
+           std::copy_n(sample_aligned.samples, n, sample_buf_pos);
++#ifdef APOLLO_WINDOWS7_PORT
++          audible_packet_count++;
++#endif
+         }
++#ifdef APOLLO_WINDOWS7_PORT
++        packet_count++;
++        if (!reported_audio_packets && packet_count >= 32) {
++          if (audible_packet_count == 0) {
++            BOOST_LOG(warning) << "Win7 WASAPI is receiving packets, but the endpoint marks every packet silent. "
++                                  "Verify that Windows is playing sound through the selected render endpoint.";
++          } else {
++            BOOST_LOG(info) << "Win7 WASAPI loopback is receiving non-silent audio packets."sv;
++          }
++          reported_audio_packets = true;
++        }
++#endif
+ 
+         sample_buf_pos += n;
+ 
+         audio_capture->ReleaseBuffer(block_aligned.audio_sample_size);
+       }
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++      if (packet_count == packets_before_poll) {
++        empty_poll_count++;
++        if (!reported_no_packets && empty_poll_count >= 256) {
++          BOOST_LOG(warning) << "Win7 WASAPI loopback has produced no capture packets. "
++                                "Check the Windows Audio service, endpoint routing, and that audio is playing.";
++          reported_no_packets = true;
++        }
++      } else {
++        empty_poll_count = 0;
++      }
++#endif
++
+       if (status == AUDCLNT_E_DEVICE_INVALIDATED) {
+         return capture_e::reinit;
+       }
+@@ -669,11 +938,26 @@ namespace platf::audio {
+     device_t device;
+     audio_client_t audio_client;
+     audio_capture_t audio_capture;
++#ifdef APOLLO_WINDOWS7_PORT
++    audio_client_t render_clock_client;
++    audio_render_t render_clock;
++    UINT32 render_clock_buffer_frames {};
++    std::uint64_t packet_count {};
++    std::uint64_t silent_packet_count {};
++    std::uint64_t audible_packet_count {};
++    std::uint32_t empty_poll_count {};
++    bool reported_audio_packets {};
++    bool reported_no_packets {};
++    bool reported_clock_timeout {};
++#endif
+ 
+     audio_notification_t endpt_notification;
+     std::optional<std::function<void()>> default_endpt_changed_cb;
+ 
+-    REFERENCE_TIME default_latency_ms;
++    DWORD default_latency_ms {};
++    std::uint32_t capture_sample_rate {SAMPLE_RATE};
++    std::uint32_t output_sample_rate {SAMPLE_RATE};
++    double resample_position {};
+ 
+     util::buffer_t<float> sample_buf;
+     float *sample_buf_pos;
+@@ -764,7 +1048,7 @@ namespace platf::audio {
+     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
+       auto mic = std::make_unique<mic_wasapi_t>();
+ 
+-      if (mic->init(sample_rate, frame_size, channels)) {
++      if (mic->init(sample_rate, frame_size, channels, assigned_capture_device_id)) {
+         return nullptr;
+       }
+ 
+@@ -828,6 +1112,12 @@ namespace platf::audio {
+ 
+       auto &device_id = virtual_sink_info->first;
+       auto &waveformats = virtual_sink_info->second.get().virtual_sink_waveformats;
++#ifdef APOLLO_WINDOWS7_PORT
++      if (!policy) {
++        BOOST_LOG(warning) << "Audio PolicyConfig is unavailable; using the virtual endpoint native mix format."sv;
++        return device_id;
++      }
++#endif
+       for (const auto &waveformat : waveformats) {
+         // We're using completely undocumented and unlisted API,
+         // better not pass objects without copying them first.
+@@ -846,8 +1136,13 @@ namespace platf::audio {
+         }
+       }
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++      BOOST_LOG(warning) << "Couldn't change virtual audio format on Windows 7; capturing its native mix format instead."sv;
++      return device_id;
++#else
+       BOOST_LOG(error) << "Couldn't set virtual audio sink waveformat";
+       return std::nullopt;
++#endif
+     }
+ 
+     int set_sink(const std::string &sink) override {
+@@ -856,8 +1151,10 @@ namespace platf::audio {
+         return -1;
+       }
+ 
++      assigned_capture_device_id = *device_id;
++
+       int failure {};
+-      for (int x = 0; x < (int) ERole_enum_count; ++x) {
++      for (int x = 0; policy && x < (int) ERole_enum_count; ++x) {
+         auto status = policy->SetDefaultEndpoint(device_id->c_str(), (ERole) x);
+         if (status) {
+           // Depending on the format of the string, we could get either of these errors
+@@ -871,13 +1168,28 @@ namespace platf::audio {
+         }
+       }
+ 
+-      // Remember the assigned sink name, so we have it for later if we need to set it
+-      // back after another application changes it
+-      if (!failure) {
+-        assigned_sink = sink;
++      // Windows 7 can capture the endpoint directly, even when undocumented
++      // PolicyConfig cannot make it the system default.
++#ifdef APOLLO_WINDOWS7_PORT
++      assigned_sink = sink;
++      if (!policy || failure) {
++        // If Windows 7 cannot route applications to the requested virtual
++        // endpoint, capturing that endpoint directly would produce silence.
++        // Capture the endpoint that applications are actually rendering to.
++        auto active_device = default_device(device_enum);
++        audio::wstring_t active_device_id;
++        if (active_device && SUCCEEDED(active_device->GetId(&active_device_id))) {
++          assigned_capture_device_id = active_device_id.get();
++          BOOST_LOG(warning) << "Audio endpoint routing failed; capturing the active default render endpoint instead."sv;
++        } else {
++          BOOST_LOG(warning) << "Audio endpoint routing failed; attempting direct capture of the requested endpoint."sv;
++        }
+       }
+-
++      return 0;
++#else
++      if (!failure) assigned_sink = sink;
+       return failure;
++#endif
+     }
+ 
+     enum class match_field_e {
+@@ -985,6 +1297,7 @@ namespace platf::audio {
+      * @brief Resets the default audio device from Steam Streaming Speakers.
+      */
+     void reset_default_device() {
++      if (!policy) return;
+       auto matched_steam = find_device_id(match_steam_speakers());
+       if (!matched_steam) {
+         return;
+@@ -1122,9 +1435,14 @@ namespace platf::audio {
+       );
+ 
+       if (FAILED(status)) {
++#ifdef APOLLO_WINDOWS7_PORT
++        BOOST_LOG(warning) << "Audio PolicyConfig is unavailable [0x"sv << util::hex(status).to_string_view()
++                           << "]. Direct WASAPI endpoint capture remains enabled."sv;
++        policy.reset();
++#else
+         BOOST_LOG(error) << "Couldn't create audio policy config: [0x"sv << util::hex(status).to_string_view() << ']';
+-
+         return -1;
++#endif
+       }
+ 
+       status = CoCreateInstance(
+@@ -1149,6 +1467,7 @@ namespace platf::audio {
+     policy_t policy;
+     audio::device_enum_t device_enum;
+     std::string assigned_sink;
++    std::wstring assigned_capture_device_id;
+   };
+ }  // namespace platf::audio
+ 
 diff --git a/src/platform/windows/display.h b/src/platform/windows/display.h
-index d508ae97..50fa5f34 100644
+index d508ae97..531227c6 100644
 --- a/src/platform/windows/display.h
 +++ b/src/platform/windows/display.h
 @@ -12,7 +12,9 @@
@@ -685,7 +1410,7 @@ index d508ae97..50fa5f34 100644
    /**
     * Display duplicator that uses the Windows.Graphics.Capture API.
     */
-@@ -384,4 +388,18 @@ namespace platf::dxgi {
+@@ -384,4 +388,24 @@ namespace platf::dxgi {
      capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) override;
      capture_e release_snapshot() override;
    };
@@ -693,6 +1418,7 @@ index d508ae97..50fa5f34 100644
 +
 +  class display_gdi_ram_t: public display_ram_t {
 +  public:
++    ~display_gdi_ram_t() override;
 +    int init(const ::video::config_t &config, const std::string &display_name);
 +    bool is_hdr() override;
 +    bool get_hdr_metadata(SS_HDR_METADATA &metadata) override;
@@ -702,6 +1428,11 @@ index d508ae97..50fa5f34 100644
 +    LONG capture_origin_x {};
 +    LONG capture_origin_y {};
 +    std::chrono::steady_clock::time_point last_mode_check {};
++    HDC screen_dc {};
++    HDC memory_dc {};
++    HBITMAP capture_bitmap {};
++    HGDIOBJ previous_bitmap {};
++    void *capture_bits {};
 +  };
  }  // namespace platf::dxgi
 diff --git a/src/platform/windows/display_base.cpp b/src/platform/windows/display_base.cpp
@@ -793,20 +1524,32 @@ index dfb0b16e..e07da025 100644
        }
 diff --git a/src/platform/windows/display_gdi.cpp b/src/platform/windows/display_gdi.cpp
 new file mode 100644
-index 00000000..31c3f1ec
+index 00000000..4da4fd2c
 --- /dev/null
 +++ b/src/platform/windows/display_gdi.cpp
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,202 @@
 +#include "display.h"
 +
++#include <algorithm>
 +#include <chrono>
 +#include <thread>
++
++#include <dwmapi.h>
 +
 +#include "src/logging.h"
 +#include "misc.h"
 +#include "win7_compat.h"
 +
 +namespace platf::dxgi {
++  display_gdi_ram_t::~display_gdi_ram_t() {
++    if (memory_dc && previous_bitmap && previous_bitmap != HGDI_ERROR) {
++      SelectObject(memory_dc, previous_bitmap);
++    }
++    if (capture_bitmap) DeleteObject(capture_bitmap);
++    if (memory_dc) DeleteDC(memory_dc);
++    if (screen_dc) DeleteDC(screen_dc);
++  }
++
 +  int display_gdi_ram_t::init(const ::video::config_t &config, const std::string &display_name) {
 +    // The base capture loop uses this only to detect display changes. GDI itself does not require DXGI.
 +    if (!factory) {
@@ -829,11 +1572,16 @@ index 00000000..31c3f1ec
 +      candidate.cb = sizeof(candidate);
 +      if (!EnumDisplayDevicesW(nullptr, index, &candidate, 0)) break;
 +      if (!(candidate.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
-+      if (!have_first) { first_attached = candidate; have_first = true; }
++      if (!have_first) {
++        first_attached = candidate;
++        have_first = true;
++      }
 +      const auto candidate_name = to_utf8(candidate.DeviceName);
 +      if ((!display_name.empty() && candidate_name == display_name) ||
 +          (display_name.empty() && (candidate.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))) {
-+        selected = candidate; found = true; break;
++        selected = candidate;
++        found = true;
++        break;
 +      }
 +    }
 +
@@ -867,8 +1615,8 @@ index 00000000..31c3f1ec
 +    offset_y = mode.dmPosition.y - GetSystemMetrics(SM_YVIRTUALSCREEN);
 +    display_rotation = DXGI_MODE_ROTATION_UNSPECIFIED;
 +    capture_format = DXGI_FORMAT_B8G8R8A8_UNORM;
-+    client_frame_rate = config.framerate;
-+    const UINT refresh = mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : static_cast<UINT>(config.framerate);
++    client_frame_rate = std::max(1, config.framerate);
++    const UINT refresh = mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : static_cast<UINT>(client_frame_rate);
 +    display_refresh_rate = {refresh, 1};
 +    display_refresh_rate_rounded = static_cast<int>(refresh);
 +    img_info.RowPitch = static_cast<UINT>(width * 4);
@@ -877,9 +1625,27 @@ index 00000000..31c3f1ec
 +      return -1;
 +    }
 +
++    // These GDI objects are expensive. Keep one top-down DIB for the entire capture
++    // session instead of recreating a DC/bitmap for every frame.
++    screen_dc = CreateDCW(L"DISPLAY", output_device_name.c_str(), nullptr, nullptr);
++    memory_dc = screen_dc ? CreateCompatibleDC(screen_dc) : nullptr;
++    BITMAPINFO bitmap_info {};
++    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    bitmap_info.bmiHeader.biWidth = width;
++    bitmap_info.bmiHeader.biHeight = -height;
++    bitmap_info.bmiHeader.biPlanes = 1;
++    bitmap_info.bmiHeader.biBitCount = 32;
++    bitmap_info.bmiHeader.biCompression = BI_RGB;
++    capture_bitmap = memory_dc ? CreateDIBSection(screen_dc, &bitmap_info, DIB_RGB_COLORS, &capture_bits, nullptr, 0) : nullptr;
++    previous_bitmap = capture_bitmap ? SelectObject(memory_dc, capture_bitmap) : nullptr;
++    if (!screen_dc || !memory_dc || !capture_bitmap || !capture_bits || !previous_bitmap || previous_bitmap == HGDI_ERROR) {
++      BOOST_LOG(error) << "Failed to allocate persistent Win7 GDI capture resources [" << GetLastError() << "]";
++      return -1;
++    }
++
 +    platf::win7::log_profile_once();
-+    BOOST_LOG(warning) << "Using Windows 7 GDI BitBlt capture fallback on " << to_utf8(output_device_name)
-+                       << " [" << width << "x" << height << "] (software encoding only).";
++    BOOST_LOG(warning) << "Using optimized Windows 7 GDI BitBlt capture fallback on " << to_utf8(output_device_name)
++                       << " [" << width << "x" << height << "] (persistent DIB, SDR only).";
 +    return 0;
 +  }
 +
@@ -894,13 +1660,16 @@ index 00000000..31c3f1ec
 +                                        std::shared_ptr<platf::img_t> &img_out,
 +                                        std::chrono::milliseconds timeout,
 +                                        bool cursor_visible) {
++    // A 200 ms timeout makes sense for Desktop Duplication, which wakes on a new
++    // frame. GDI has no such event, so never sleep longer than one frame interval.
 +    if (timeout.count() > 0) {
-+      std::this_thread::sleep_for(timeout);
++      const auto requested_wait = std::chrono::duration_cast<std::chrono::nanoseconds>(timeout);
++      const auto frame_wait = std::chrono::nanoseconds(1s) / std::max(1, client_frame_rate);
++      timer->sleep_for(std::min(requested_wait, frame_wait));
 +    }
 +
 +    const auto now = std::chrono::steady_clock::now();
-+    if (last_mode_check.time_since_epoch().count() == 0 ||
-+        now - last_mode_check >= std::chrono::seconds(1)) {
++    if (last_mode_check.time_since_epoch().count() == 0 || now - last_mode_check >= std::chrono::seconds(1)) {
 +      last_mode_check = now;
 +      DEVMODEW current_mode {};
 +      current_mode.dmSize = sizeof(current_mode);
@@ -914,74 +1683,52 @@ index 00000000..31c3f1ec
 +      }
 +    }
 +
-+    if (!pull_free_image_cb(img_out)) {
-+      return capture_e::interrupted;
-+    }
++    if (!pull_free_image_cb(img_out)) return capture_e::interrupted;
 +
 +    auto *img = static_cast<img_t *>(img_out.get());
 +    img_info.RowPitch = width * 4;
-+    if (complete_img(img, false)) {
-+      return capture_e::error;
++    if (complete_img(img, false)) return capture_e::error;
++
++    // Explorer icon drag images, menus and other composed windows are layered on
++    // Windows 7. SRCCOPY alone omits those regions and makes the stream appear to
++    // update only in parts. Flush DWM first and request the complete composed frame.
++    BOOL composition_enabled = FALSE;
++    if (SUCCEEDED(DwmIsCompositionEnabled(&composition_enabled)) && composition_enabled) {
++      DwmFlush();
 +    }
-+
-+    HDC screen = CreateDCW(L"DISPLAY", output_device_name.c_str(), nullptr, nullptr);
-+    HDC memory = screen ? CreateCompatibleDC(screen) : nullptr;
-+    BITMAPINFO bitmap_info {};
-+    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-+    bitmap_info.bmiHeader.biWidth = width;
-+    bitmap_info.bmiHeader.biHeight = -height;
-+    bitmap_info.bmiHeader.biPlanes = 1;
-+    bitmap_info.bmiHeader.biBitCount = 32;
-+    bitmap_info.bmiHeader.biCompression = BI_RGB;
-+
-+    void *bits = nullptr;
-+    HBITMAP bitmap = memory ? CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
-+    HGDIOBJ old = bitmap ? SelectObject(memory, bitmap) : nullptr;
-+    const BOOL copied = bitmap && BitBlt(memory, 0, 0, width, height, screen, 0, 0,
-+                                         SRCCOPY | (cursor_visible ? CAPTUREBLT : 0));
-+    if (copied) {
-+      if (cursor_visible) {
-+        CURSORINFO cursor_info {};
-+        cursor_info.cbSize = sizeof(cursor_info);
-+        if (GetCursorInfo(&cursor_info) &&
-+            (cursor_info.flags & CURSOR_SHOWING) != 0 &&
-+            cursor_info.hCursor != nullptr) {
-+          ICONINFO icon_info {};
-+          if (GetIconInfo(cursor_info.hCursor, &icon_info)) {
-+            const int cursor_x = cursor_info.ptScreenPos.x - capture_origin_x -
-+                                 static_cast<int>(icon_info.xHotspot);
-+            const int cursor_y = cursor_info.ptScreenPos.y - capture_origin_y -
-+                                 static_cast<int>(icon_info.yHotspot);
-+            DrawIconEx(memory, cursor_x, cursor_y, cursor_info.hCursor, 0, 0, 0, nullptr, DI_NORMAL);
-+            if (icon_info.hbmMask) DeleteObject(icon_info.hbmMask);
-+            if (icon_info.hbmColor) DeleteObject(icon_info.hbmColor);
-+          }
-+        }
-+      }
-+      std::memcpy(img->data, bits, static_cast<size_t>(height) * img_info.RowPitch);
-+      img->frame_timestamp = std::chrono::steady_clock::now();
-+      if (!first_frame_logged) {
-+        first_frame_logged = true;
-+        BOOST_LOG(info) << "Windows 7 GDI captured first frame [" << width << "x" << height
-+                        << ", pitch " << img_info.RowPitch << "].";
-+      }
-+    }
-+
-+    if (old) SelectObject(memory, old);
-+    if (bitmap) DeleteObject(bitmap);
-+    if (memory) DeleteDC(memory);
-+    if (screen) DeleteDC(screen);
-+
++    const BOOL copied = BitBlt(memory_dc, 0, 0, width, height, screen_dc, 0, 0, SRCCOPY | CAPTUREBLT);
 +    if (!copied) {
 +      BOOST_LOG(error) << "GDI BitBlt capture failed [" << GetLastError() << "]";
 +      return capture_e::error;
 +    }
++
++    if (cursor_visible) {
++      CURSORINFO cursor_info {};
++      cursor_info.cbSize = sizeof(cursor_info);
++      if (GetCursorInfo(&cursor_info) && (cursor_info.flags & CURSOR_SHOWING) != 0 && cursor_info.hCursor) {
++        ICONINFO icon_info {};
++        if (GetIconInfo(cursor_info.hCursor, &icon_info)) {
++          const int cursor_x = cursor_info.ptScreenPos.x - capture_origin_x - static_cast<int>(icon_info.xHotspot);
++          const int cursor_y = cursor_info.ptScreenPos.y - capture_origin_y - static_cast<int>(icon_info.yHotspot);
++          DrawIconEx(memory_dc, cursor_x, cursor_y, cursor_info.hCursor, 0, 0, 0, nullptr, DI_NORMAL);
++          if (icon_info.hbmMask) DeleteObject(icon_info.hbmMask);
++          if (icon_info.hbmColor) DeleteObject(icon_info.hbmColor);
++        }
++      }
++    }
++
++    GdiFlush();
++    std::memcpy(img->data, capture_bits, static_cast<size_t>(height) * img_info.RowPitch);
++    img->frame_timestamp = std::chrono::steady_clock::now();
++    if (!first_frame_logged) {
++      first_frame_logged = true;
++      BOOST_LOG(info) << "Windows 7 GDI captured first frame [" << width << "x" << height
++                      << ", pitch " << img_info.RowPitch << "].";
++    }
 +    return capture_e::ok;
 +  }
 +
-+  capture_e display_gdi_ram_t::release_snapshot() {
-+    return capture_e::ok;
-+  }
++  capture_e display_gdi_ram_t::release_snapshot() { return capture_e::ok; }
 +}
 diff --git a/src/platform/windows/display_ram.cpp b/src/platform/windows/display_ram.cpp
 index e8ec540e..801201e6 100644
@@ -1515,7 +2262,7 @@ index 00000000..7482602a
 +  };
 +}
 diff --git a/src/platform/windows/misc.cpp b/src/platform/windows/misc.cpp
-index ce07c7be..2a6398f5 100644
+index ce07c7be..5330bbcd 100644
 --- a/src/platform/windows/misc.cpp
 +++ b/src/platform/windows/misc.cpp
 @@ -39,8 +39,10 @@
@@ -1595,7 +2342,27 @@ index ce07c7be..2a6398f5 100644
      // Use the results of the launch to create a bp::child object
      return create_boost_child_from_results(ret, cmd, ec, process_info);
    }
-@@ -1263,7 +1292,7 @@ namespace platf {
+@@ -1191,7 +1220,10 @@ namespace platf {
+       }
+     }
+ 
+-    // If there is no mouse connected, enable Mouse Keys to force the cursor to appear
++    // Mouse Keys can make the host cursor flash on Windows 7 when Apollo runs as
++    // a service and SM_MOUSEPRESENT is reported incorrectly. The GDI backend draws
++    // the cursor into the stream itself, so do not alter the host accessibility state.
++#ifndef APOLLO_WINDOWS7_PORT
+     if (!GetSystemMetrics(SM_MOUSEPRESENT)) {
+       BOOST_LOG(info) << "A mouse was not detected. Sunshine will enable Mouse Keys while streaming to force the mouse cursor to appear.";
+ 
+@@ -1217,6 +1249,7 @@ namespace platf {
+         BOOST_LOG(warning) << "Unable to get current state of Mouse Keys: "sv << winerr;
+       }
+     }
++#endif
+   }
+ 
+   void streaming_will_stop() {
+@@ -1263,7 +1296,7 @@ namespace platf {
        return;
      }
  
@@ -1604,7 +2371,7 @@ index ce07c7be..2a6398f5 100644
      if (!CreateProcessW(executable, GetCommandLineW(), nullptr, nullptr, false, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
        auto winerr = GetLastError();
        BOOST_LOG(fatal) << "Unable to restart Sunshine: "sv << winerr;
-@@ -1797,12 +1826,25 @@ namespace platf {
+@@ -1797,12 +1830,25 @@ namespace platf {
    }
  
    std::string get_host_name() {
@@ -1667,6 +2434,68 @@ index 7c649838..6e68b4ef 100644
  	uint32_t retryInterval = 20;
  	while (true) {
  		SUDOVDA_DRIVER_HANDLE = OpenDevice(&SUVDA_INTERFACE_GUID);
+diff --git a/src/platform/windows/virtual_display.h b/src/platform/windows/virtual_display.h
+index 4bb5a864..a5c1880c 100644
+--- a/src/platform/windows/virtual_display.h
++++ b/src/platform/windows/virtual_display.h
+@@ -1,15 +1,20 @@
+ #pragma once
+ 
++#include <cstdint>
+ #include <functional>
++#include <string>
+ #include <vector>
++#include <windows.h>
+ 
+ #ifndef FILE_DEVICE_UNKNOWN
+ #define FILE_DEVICE_UNKNOWN 0x00000022
+ #endif
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+ #include <ddk/d4iface.h>
+ #include <ddk/d4drvif.h>
+ #include <sudovda/sudovda.h>
++#endif
+ 
+ namespace VDISPLAY {
+ 	enum class DRIVER_STATUS {
+diff --git a/src/platform/windows/virtual_display_win7_stub.cpp b/src/platform/windows/virtual_display_win7_stub.cpp
+new file mode 100644
+index 00000000..eb635921
+--- /dev/null
++++ b/src/platform/windows/virtual_display_win7_stub.cpp
+@@ -0,0 +1,31 @@
++#include "virtual_display.h"
++
++#include "src/logging.h"
++
++namespace VDISPLAY {
++  HANDLE SUDOVDA_DRIVER_HANDLE = INVALID_HANDLE_VALUE;
++
++  LONG getDeviceSettings(const wchar_t *, DEVMODEW &) { return ERROR_NOT_SUPPORTED; }
++  LONG changeDisplaySettings(const wchar_t *, int, int, int) { return ERROR_NOT_SUPPORTED; }
++  LONG changeDisplaySettings2(const wchar_t *, int, int, int, bool) { return ERROR_NOT_SUPPORTED; }
++  std::wstring getPrimaryDisplay() { return {}; }
++  bool setPrimaryDisplay(const wchar_t *) { return false; }
++  bool getDisplayHDRByName(const wchar_t *) { return false; }
++  bool setDisplayHDRByName(const wchar_t *, bool) { return false; }
++  void closeVDisplayDevice() {}
++
++  DRIVER_STATUS openVDisplayDevice() {
++    static bool logged = false;
++    if (!logged) {
++      logged = true;
++      BOOST_LOG(info) << "Virtual display support is disabled in the Windows 7 build.";
++    }
++    return DRIVER_STATUS::FAILED;
++  }
++
++  bool startPingThread(std::function<void()>) { return false; }
++  bool setRenderAdapterByName(const std::wstring &) { return false; }
++  std::wstring createVirtualDisplay(const char *, const char *, uint32_t, uint32_t, uint32_t, const GUID &) { return {}; }
++  bool removeVirtualDisplay(const GUID &) { return false; }
++  std::vector<std::wstring> matchDisplay(std::wstring) { return {}; }
++}
 diff --git a/src/platform/windows/win7_compat.cpp b/src/platform/windows/win7_compat.cpp
 new file mode 100644
 index 00000000..538f9216
@@ -1763,8 +2592,28 @@ index d7d4af4b..9774236c 100644
      size_t fail_count = 0;
      while (fail_count < 5 && vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
        initVDisplayDriver();
+diff --git a/src/rtsp.cpp b/src/rtsp.cpp
+index 9f08916a..0863777e 100644
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -1019,7 +1019,15 @@ namespace rtsp_stream {
+       config.monitor.numRefFrames = util::from_view(args.at("x-nv-video[0].maxNumReferenceFrames"sv));
+       config.monitor.encoderCscMode = util::from_view(args.at("x-nv-video[0].encoderCscMode"sv));
+       config.monitor.videoFormat = util::from_view(args.at("x-nv-vqos[0].bitStreamFormat"sv));
++#ifdef APOLLO_WINDOWS7_PORT
++      const auto requested_dynamic_range = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
++      config.monitor.dynamicRange = 0;
++      if (requested_dynamic_range) {
++        BOOST_LOG(warning) << "HDR was requested by the client but is disabled in the Windows 7 build; forcing SDR.";
++      }
++#else
+       config.monitor.dynamicRange = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
++#endif
+       config.monitor.chromaSamplingType = util::from_view(args.at("x-ss-video[0].chromaSamplingType"sv));
+       config.monitor.enableIntraRefresh = util::from_view(args.at("x-ss-video[0].intraRefresh"sv));
+ 
 diff --git a/src/video.cpp b/src/video.cpp
-index fc0b0efe..bb5e9346 100644
+index fc0b0efe..839ec0ef 100644
 --- a/src/video.cpp
 +++ b/src/video.cpp
 @@ -826,11 +826,7 @@ namespace video {
@@ -1780,7 +2629,88 @@ index fc0b0efe..bb5e9346 100644
        },
        {},  // HDR-specific options
        {},  // YUV444 SDR-specific options
-@@ -2721,6 +2717,10 @@ namespace video {
+@@ -1691,7 +1687,14 @@ namespace video {
+         // Clients will request for the fewest slices per frame to get the
+         // most efficient encode, but we may want to provide more slices than
+         // requested to ensure we have enough parallelism for good performance.
++#ifdef APOLLO_WINDOWS7_PORT
++        const auto logical_cpus = std::thread::hardware_concurrency();
++        const int automatic_threads = static_cast<int>(std::max(2u, std::min(8u, logical_cpus ? logical_cpus : 2u)));
++        ctx->slices = std::max(std::max(config.slicesPerFrame, config::video.min_threads), automatic_threads);
++        BOOST_LOG(info) << "Windows 7 software encoder threads/slices: " << ctx->slices;
++#else
+         ctx->slices = std::max(config.slicesPerFrame, config::video.min_threads);
++#endif
+       }
+ 
+       if (encoder.flags & SINGLE_SLICE_ONLY) {
+@@ -2653,51 +2656,40 @@ namespace video {
+         encoder.h264[encoder_t::YUV444] = false;
+       }
+ 
++      // HDR is unavailable in the Windows 7 desktop/capture pipeline. Do not
++      // probe it and never advertise it even if the encoder itself supports 10-bit.
++#ifdef APOLLO_WINDOWS7_PORT
++      encoder.h264[encoder_t::DYNAMIC_RANGE] = false;
++      encoder.hevc[encoder_t::DYNAMIC_RANGE] = false;
++      encoder.av1[encoder_t::DYNAMIC_RANGE] = false;
++#else
+       const config_t generic_hdr_config = {1920, 1080, 60, 1000, 1, 0, 3, 1, 1, 0};
+ 
+-      // Reset the display since we're switching from SDR to HDR
+       reset_display(disp, encoder.platform_formats->dev_type, output_name, generic_hdr_config);
+-      if (!disp) {
+-        return false;
+-      }
++      if (!disp) return false;
+ 
+       auto test_hdr_and_yuv444 = [&](auto &flag_map, auto video_format) {
+         auto config = generic_hdr_config;
+         config.videoFormat = video_format;
+-
+-        if (!flag_map[encoder_t::PASSED]) {
+-          return;
+-        }
+-
++        if (!flag_map[encoder_t::PASSED]) return;
+         auto encoder_codec_name = encoder.codec_from_config(config).name;
+-
+-        // Test 4:4:4 HDR first. If 4:4:4 is supported, 4:2:0 should also be supported.
+         config.chromaSamplingType = 1;
+-        if ((encoder.flags & YUV444_SUPPORT) &&
+-            disp->is_codec_supported(encoder_codec_name, config) &&
++        if ((encoder.flags & YUV444_SUPPORT) && disp->is_codec_supported(encoder_codec_name, config) &&
+             validate_config(disp, encoder, config) >= 0) {
+           flag_map[encoder_t::DYNAMIC_RANGE] = true;
+           flag_map[encoder_t::YUV444] = true;
+           return;
+-        } else {
+-          flag_map[encoder_t::YUV444] = false;
+         }
+-
+-        // Test 4:2:0 HDR
++        flag_map[encoder_t::YUV444] = false;
+         config.chromaSamplingType = 0;
+-        if (disp->is_codec_supported(encoder_codec_name, config) &&
+-            validate_config(disp, encoder, config) >= 0) {
+-          flag_map[encoder_t::DYNAMIC_RANGE] = true;
+-        } else {
+-          flag_map[encoder_t::DYNAMIC_RANGE] = false;
+-        }
++        flag_map[encoder_t::DYNAMIC_RANGE] = disp->is_codec_supported(encoder_codec_name, config) &&
++                                              validate_config(disp, encoder, config) >= 0;
+       };
+ 
+-      // HDR is not supported with H.264. Don't bother even trying it.
+       encoder.h264[encoder_t::DYNAMIC_RANGE] = false;
+-
+       test_hdr_and_yuv444(encoder.hevc, 1);
+       test_hdr_and_yuv444(encoder.av1, 2);
++#endif
+     }
+ 
+     encoder.h264[encoder_t::VUI_PARAMETERS] = encoder.h264[encoder_t::VUI_PARAMETERS] && !config::sunshine.flags[config::flag::FORCE_VIDEO_HEADER_REPLACE];
+@@ -2721,6 +2713,10 @@ namespace video {
      }
  
      auto encoder_list = encoders;
@@ -1791,10 +2721,28 @@ index fc0b0efe..bb5e9346 100644
  
      // If we already have a good encoder, check to see if another probe is required
      if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
+diff --git a/src_assets/common/assets/web/apps.html b/src_assets/common/assets/web/apps.html
+index 47a0f800..62287937 100644
+--- a/src_assets/common/assets/web/apps.html
++++ b/src_assets/common/assets/web/apps.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+       <%- header %>
 diff --git a/src_assets/common/assets/web/config.html b/src_assets/common/assets/web/config.html
-index 1c638b6f..7f3e8a2a 100644
+index 1c638b6f..88d73235 100644
 --- a/src_assets/common/assets/web/config.html
 +++ b/src_assets/common/assets/web/config.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+   <%- header %>
 @@ -177,6 +177,8 @@
                "mouse": "enabled",
                "high_resolution_scrolling": "enabled",
@@ -1804,6 +2752,92 @@ index 1c638b6f..7f3e8a2a 100644
                "enable_input_only_mode": "disabled",
                "forward_rumble": "enabled",
                "keybindings": "[0x10,0xA0,0x11,0xA2,0x12,0xA4]",  // todo: add this to UI
+diff --git a/src_assets/common/assets/web/configs/tabs/AudioVideo.vue b/src_assets/common/assets/web/configs/tabs/AudioVideo.vue
+index 41eeab11..699b3eaa 100644
+--- a/src_assets/common/assets/web/configs/tabs/AudioVideo.vue
++++ b/src_assets/common/assets/web/configs/tabs/AudioVideo.vue
+@@ -1,5 +1,5 @@
+ <script setup>
+-import {ref, computed, inject} from 'vue'
++import {ref, inject} from 'vue'
+ import {$tp} from '../../platform-i18n'
+ import PlatformLayout from '../../PlatformLayout.vue'
+ import AdapterNameSelector from './audiovideo/AdapterNameSelector.vue'
+@@ -17,15 +17,6 @@ const props = defineProps([
+   'min_fps_factor',
+ ])
+ 
+-const sudovdaStatus = {
+-  '1': 'Unknown',
+-  '0': 'Ready',
+-  '-1': 'Uninitialized',
+-  '-2': 'Version Incompatible',
+-  '-3': 'Watchdog Failed'
+-}
+-
+-const currentDriverStatus = computed(() => sudovdaStatus[props.vdisplay])
+ 
+ const config = ref(props.config)
+ 
+@@ -143,39 +134,6 @@ const validateFallbackMode = (event) => {
+       <div class="form-text">{{ $t('config.fallback_mode_desc') }}</div>
+     </div>
+ 
+-    <!-- Headless Mode -->
+-    <Checkbox class="mb-3"
+-              id="headless_mode"
+-              locale-prefix="config"
+-              v-model="config.headless_mode"
+-              default="false"
+-              v-if="platform === 'windows'"
+-    ></Checkbox>
+-
+-    <!-- Double Refreshrate -->
+-    <Checkbox class="mb-3"
+-              id="double_refreshrate"
+-              locale-prefix="config"
+-              v-model="config.double_refreshrate"
+-              default="false"
+-              v-if="platform === 'windows'"
+-    ></Checkbox>
+-
+-    <!-- Isolated Virtual Display -->
+-    <Checkbox class="mb-3"
+-              id="isolated_virtual_display_option"
+-              locale-prefix="config"
+-              v-model="config.isolated_virtual_display_option"
+-              default="false"
+-              v-if="platform === 'windows'"
+-    ></Checkbox>
+-
+-    <!-- SudoVDA Driver Status -->
+-    <div class="alert" :class="[vdisplay ? 'alert-warning' : 'alert-success']" v-if="platform === 'windows'">
+-      <i class="fa-solid fa-xl fa-circle-info"></i> SudoVDA Driver status: {{currentDriverStatus}}
+-    </div>
+-    <div class="form-text" v-if="platform === 'windows' && vdisplay">Please ensure SudoVDA driver is installed to the latest version and enabled properly.</div>
+-
+   </div>
+ </template>
+ 
+diff --git a/src_assets/common/assets/web/configs/tabs/General.vue b/src_assets/common/assets/web/configs/tabs/General.vue
+index 1ce86dce..4f87af81 100644
+--- a/src_assets/common/assets/web/configs/tabs/General.vue
++++ b/src_assets/common/assets/web/configs/tabs/General.vue
+@@ -221,14 +221,6 @@ onMounted(() => {
+               default="true"
+     ></Checkbox>
+ 
+-    <!-- Notify Pre-Releases -->
+-    <Checkbox class="mb-3"
+-              id="notify_pre_releases"
+-              locale-prefix="config"
+-              v-model="config.notify_pre_releases"
+-              default="false"
+-    ></Checkbox>
+-
+     <!-- Enable system tray -->
+     <Checkbox class="mb-3"
+               id="system_tray"
 diff --git a/src_assets/common/assets/web/configs/tabs/Inputs.vue b/src_assets/common/assets/web/configs/tabs/Inputs.vue
 index 091f839f..ceaadbae 100644
 --- a/src_assets/common/assets/web/configs/tabs/Inputs.vue
@@ -1827,6 +2861,477 @@ index 091f839f..ceaadbae 100644
      <!-- Enable Input Only Mode -->
      <hr>
      <Checkbox class="mb-3"
+diff --git a/src_assets/common/assets/web/configs/tabs/audiovideo/DisplayDeviceOptions.vue b/src_assets/common/assets/web/configs/tabs/audiovideo/DisplayDeviceOptions.vue
+index 0fcbac4f..98ea4d27 100644
+--- a/src_assets/common/assets/web/configs/tabs/audiovideo/DisplayDeviceOptions.vue
++++ b/src_assets/common/assets/web/configs/tabs/audiovideo/DisplayDeviceOptions.vue
+@@ -219,31 +219,7 @@ function addRemappingEntry() {
+           </div>
+         </div>
+       </div>
+-
+-      <!-- HDR option -->
+-      <div class="mb-3">
+-        <label for="dd_hdr_option" class="form-label">
+-          {{ $t('config.dd_hdr_option') }}
+-        </label>
+-        <select id="dd_hdr_option" class="mb-3 form-select" v-model="config.dd_hdr_option">
+-          <option value="disabled">{{ $t('config.dd_hdr_option_disabled') }}</option>
+-          <option value="auto">{{ $t('config.dd_hdr_option_auto') }}</option>
+-        </select>
+-        <!-- HDR toggle -->
+-        <!-- <label for="dd_wa_hdr_toggle_delay" class="form-label">
+-          {{ $t('config.dd_wa_hdr_toggle_delay') }}
+-        </label>
+-        <input type="number" class="form-control" id="dd_wa_hdr_toggle_delay" placeholder="0" min="0" max="3000"
+-              v-model="config.dd_wa_hdr_toggle_delay" />
+-        <div class="form-text">
+-          {{ $t('config.dd_wa_hdr_toggle_delay_desc_1') }}
+-          <br>
+-          {{ $t('config.dd_wa_hdr_toggle_delay_desc_2') }}
+-          <br>
+-          {{ $t('config.dd_wa_hdr_toggle_delay_desc_3') }}
+-        </div> -->
+-      </div>
+-    </template>
++</template>
+     <template #linux>
+     </template>
+     <template #macos>
+diff --git a/src_assets/common/assets/web/index.html b/src_assets/common/assets/web/index.html
+index 1dc94d60..308939f4 100644
+--- a/src_assets/common/assets/web/index.html
++++ b/src_assets/common/assets/web/index.html
+@@ -1,10 +1,8 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
+-
++<html lang="en" data-bs-theme="dark">
+ <head>
+   <%- header %>
+ </head>
+-
+ <body id="app" v-cloak>
+   <Navbar></Navbar>
+   <div id="content" class="container">
+@@ -13,143 +11,44 @@
+     <div class="alert alert-danger" v-if="fancyLogs.find(x => x.level === 'Fatal')">
+       <div style="line-height: 32px;">
+         <i class="fas fa-circle-exclamation" style="font-size: 32px;margin-right: 0.25em;"></i>
+-        <p v-html="$t('index.startup_errors')"></p>
+-        <br>
++        <p v-html="$t('index.startup_errors')"></p><br>
+       </div>
+-      <ul>
+-        <li v-for="v in fancyLogs.filter(x => x.level === 'Fatal')">{{v.value}}</li>
+-      </ul>
++      <ul><li v-for="v in fancyLogs.filter(x => x.level === 'Fatal')">{{v.value}}</li></ul>
+       <a class="btn btn-danger" href="./troubleshooting#logs">View Logs</a>
+     </div>
+-    <!-- Version -->
+-    <div class="card p-2 my-4">
+-      <div class="card-body" v-if="version">
+-        <h2>Version {{version.version}}</h2>
+-        <br>
+-        <div v-if="loading">
+-          {{ $t('index.loading_latest') }}
+-        </div>
+-        <div class="alert alert-success" v-if="buildVersionIsDirty">
+-          {{ $t('index.version_dirty') }} 🌇
+-        </div>
+-        <div class="alert alert-info" v-if="installedVersionNotStable">
+-          {{ $t('index.installed_version_not_stable') }}
+-        </div>
+-        <div v-else-if="(!preReleaseBuildAvailable || !notifyPreReleases) && !stableBuildAvailable && !buildVersionIsDirty">
+-          <div class="alert alert-success">
+-            {{ $t('index.version_latest') }}
+-          </div>
+-        </div>
+-        <div v-if="notifyPreReleases && preReleaseBuildAvailable">
+-          <div class="alert alert-warning">
+-            <div class="d-flex justify-content-between">
+-              <div class="my-2">
+-                <p>{{ $t('index.new_pre_release') }}</p>
+-              </div>
+-              <a class="btn btn-success m-1" :href="preReleaseVersion.release.html_url" target="_blank">{{ $t('index.download') }}</a>
+-            </div>
+-            <pre><b>{{preReleaseVersion.release.name}}</b></pre>
+-            <pre>{{preReleaseVersion.release.body}}</pre>
+-          </div>
+-        </div>
+-        <div v-if="stableBuildAvailable">
+-          <div class="alert alert-warning">
+-            <div class="d-flex justify-content-between">
+-              <div class="my-2">
+-                <p>{{ $t('index.new_stable') }}</p>
+-              </div>
+-              <a class="btn btn-success m-1" :href="githubVersion.release.html_url" target="_blank">{{ $t('index.download') }}</a>
+-            </div>
+-            <h3>{{githubVersion.release.name}}</h3>
+-            <pre>{{githubVersion.release.body}}</pre>
+-          </div>
+-        </div>
+-      </div>
++    <div class="card p-2 my-4" v-if="version">
++      <div class="card-body"><h2>Version {{version}}</h2></div>
+     </div>
+-    <!-- Resources -->
+     <div class="my-4">
+       <Client-Card></Client-Card>
+       <Resource-Card></Resource-Card>
+     </div>
+   </div>
+ </body>
+-
+ <script type="module">
+   import { createApp } from 'vue'
+   import { initApp } from './init'
+   import Navbar from './Navbar.vue'
+   import ClientCard from './ClientCard.vue'
+   import ResourceCard from './ResourceCard.vue'
+-  import ApolloVersion from './apollo_version'
+ 
+-  console.log("Hello, Apollo!")
+   let app = createApp({
+-    components: {
+-      Navbar,
+-      ClientCard,
+-      ResourceCard
+-    },
+-    data() {
+-      return {
+-        version: null,
+-        githubVersion: null,
+-        notifyPreReleases: false,
+-        preReleaseVersion: null,
+-        loading: true,
+-        logs: null,
+-      }
+-    },
++    components: { Navbar, ClientCard, ResourceCard },
++    data() { return { version: null, logs: null } },
+     async created() {
+       try {
+-        let config = await fetch("./api/config").then((r) => r.json());
+-        this.notifyPreReleases = config.notify_pre_releases;
+-        this.version = new ApolloVersion(null, config.version);
+-        console.log("Version: ", this.version.version)
+-        this.githubVersion = new ApolloVersion(await fetch("https://api.github.com/repos/ClassicOldSong/Apollo/releases/latest").then((r) => r.json()), null);
+-        console.log("GitHub Version: ", this.githubVersion.version)
+-        if (this.githubVersion) {
+-          this.preReleaseVersion = new ApolloVersion((await fetch("https://api.github.com/repos/ClassicOldSong/Apollo/releases").then((r) => r.json())).find(release => release.prerelease), null);
+-          console.log("Pre-Release Version: ", this.preReleaseVersion.version)
+-        }
+-      } catch (e) {
+-        console.error(e);
+-      }
+-      try {
+-        this.logs = (await fetch("./api/logs").then(r => r.text()))
+-      } catch (e) {
+-        console.error(e);
+-      }
+-      this.loading = false;
++        const config = await fetch("./api/config").then(r => r.json());
++        this.version = config.version;
++      } catch (e) { console.error(e); }
++      try { this.logs = await fetch("./api/logs").then(r => r.text()); }
++      catch (e) { console.error(e); }
+     },
+     computed: {
+-      installedVersionNotStable() {
+-        if (!this.githubVersion || !this.version) {
+-          return false;
+-        }
+-        return this.version.isGreater(this.githubVersion);
+-      },
+-      stableBuildAvailable() {
+-        if (!this.githubVersion || !this.version) {
+-          return false;
+-        }
+-        return this.githubVersion.isGreater(this.version);
+-      },
+-      preReleaseBuildAvailable() {
+-        if (!this.preReleaseVersion || !this.githubVersion || !this.version) {
+-          return false;
+-        }
+-        return this.preReleaseVersion.isGreater(this.version, true) && this.preReleaseVersion.isGreater(this.githubVersion, true);
+-      },
+-      buildVersionIsDirty() {
+-        return this.version.version?.split(".").length === 5 &&
+-          this.version.version.indexOf("dirty") !== -1
+-      },
+-      /** Parse the text errors, calculating the text, the timestamp and the level */
+       fancyLogs() {
+         if (!this.logs) return [];
+-        let regex = /(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}]):\s/g;
+-        let rawLogLines = (this.logs.split(regex)).splice(1);
+-        let logLines = []
++        const regex = /(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}]):\s/g;
++        const rawLogLines = this.logs.split(regex).splice(1);
++        const logLines = [];
+         for (let i = 0; i < rawLogLines.length; i += 2) {
+           logLines.push({ timestamp: rawLogLines[i], level: rawLogLines[i + 1].split(":")[0], value: rawLogLines[i + 1] });
+         }
+@@ -157,6 +56,5 @@
+       }
+     }
+   });
+-
+   initApp(app);
+ </script>
+diff --git a/src_assets/common/assets/web/login.html b/src_assets/common/assets/web/login.html
+index 342a6598..f563055b 100644
+--- a/src_assets/common/assets/web/login.html
++++ b/src_assets/common/assets/web/login.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+   <%- header %>
+diff --git a/src_assets/common/assets/web/password.html b/src_assets/common/assets/web/password.html
+index 7fbcf304..a665ed9f 100644
+--- a/src_assets/common/assets/web/password.html
++++ b/src_assets/common/assets/web/password.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+   <%- header %>
+diff --git a/src_assets/common/assets/web/pin.html b/src_assets/common/assets/web/pin.html
+index 1cfc097e..2385c145 100644
+--- a/src_assets/common/assets/web/pin.html
++++ b/src_assets/common/assets/web/pin.html
+@@ -1,10 +1,9 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+   <%- header %>
+ 
+-  <script type="text/javascript" src="/assets/js/qrcode.min.js"></script>
+   <style scoped type="text/css">
+     .content-container {
+       padding-top: 2em;
+@@ -19,15 +18,8 @@
+ <body id="app" v-cloak>
+   <Navbar></Navbar>
+   <div id="content" class="container content-container d-flex flex-column align-items-center">
+-    <ul class="nav nav-pills pin-tab-bar justify-content-center">
+-      <li class="nav-item">
+-        <a class="nav-link" :class="{active: currentTab !== '#PIN'}" href="#OTP" @click.prevent="switchTab('OTP')">{{ $t('pin.otp_pairing') }}</a>
+-      </li>
+-      <li class="nav-item">
+-        <a class="nav-link" :class="{active: currentTab === '#PIN'}" href="#PIN" @click.prevent="switchTab('PIN')">{{ $t('pin.pin_pairing') }}</a>
+-      </li>
+-    </ul>
+-    <form v-if="currentTab === '#PIN'" class="form d-flex flex-column align-items-center" id="form" @submit.prevent="registerDevice">
++    <h1 class="mb-4">{{ $t('pin.pin_pairing') }}</h1>
++    <form class="form d-flex flex-column align-items-center" id="form" @submit.prevent="registerDevice">
+       <div class="card flex-column d-flex p-4 mb-4">
+         <input type="text" pattern="\d*" :placeholder="`${$t('navbar.pin')}`" autofocus id="pin-input" class="form-control mt-2" required />
+         <input type="text" :placeholder="`${$t('pin.device_name')}`" id="name-input" class="form-control my-4" />
+@@ -35,25 +27,6 @@
+       </div>
+       <div id="status"></div>
+     </form>
+-    <form v-else class="form d-flex flex-column align-items-center" @submit.prevent="requestOTP">
+-      <div class="card flex-column d-flex p-4 mb-4">
+-        <div v-show="editingHost || (otp && hostAddr)" id="qrRef"></div>
+-        <p v-if="editingHost || (otp && hostAddr)" class="text-center text-secondary"><a class="text-secondary" :href="deepLink">art://{{ hostAddr }}:{{ hostPort }}</a> <i class="fas fa-fw fa-pen-to-square" @click="editHost"></i></p>
+-        <h1 class="mb-4 text-center">{{ otp && otp || '????' }}</h1>
+-        <div v-if="editingHost" class="d-flex flex-column align-items-stretch">
+-          <input type="text" placeholder="HOST" v-model="hostAddr" autofocus class="form-control mt-2" />
+-          <input type="text" placeholder="PORT" v-model="hostPort" class="form-control my-4" />
+-          <button class="btn btn-primary" :disabled="!this.canSaveHost" @click.prevent="saveHost">{{ $t('_common.save') }}</button>
+-        </div>
+-        <div v-else class="d-flex flex-column align-items-stretch">
+-          <input type="text" pattern="[0-9a-zA-Z]{4,}" :placeholder="`${$t('pin.otp_passphrase')}`" v-model="passphrase" required autofocus class="form-control mt-2" />
+-          <input type="text" :placeholder="`${$t('pin.device_name')}`" v-model="deviceName" class="form-control my-4" />
+-          <button class="btn btn-primary">{{ $t('pin.generate_pin') }}</button>
+-        </div>
+-      </div>
+-      <div v-if="otpMessage" class="alert" :class="['alert-' + otpStatus]">{{ otpMessage }}</div>
+-      <div class="alert alert-info">{{ $t('pin.otp_msg') }}</div>
+-    </form>
+     <div class="alert alert-warning">
+       <b>{{ $t('_common.warning') }}</b> {{ $t('pin.warning_msg') }}
+     </div>
+@@ -113,16 +86,6 @@
+                       v-model="client.editEnableLegacyOrdering"
+                       default="true"
+             ></Checkbox>
+-
+-            <!-- Always Use Virtual Display -->
+-            <Checkbox class="mb-3"
+-                      id="always_use_virtual_display"
+-                      label="pin.always_use_virtual_display"
+-                      desc="pin.always_use_virtual_display_desc"
+-                      v-model="client.editAlwaysUseVirtualDisplay"
+-                      default="false"
+-                      v-if="platform === 'windows'"
+-            ></Checkbox>
+             <!-- Display Mode Override -->
+             <div class="mb-3 mt-2">
+               <label for="display_mode_override" class="form-label">{{ $t('pin.display_mode_override') }}</label>
+@@ -214,32 +177,6 @@
+   import Navbar from './Navbar.vue'
+   import Checkbox from './Checkbox.vue'
+ 
+-  let resetOTPTimeout = null;
+-  const qrContainer = document.createElement('div');
+-  qrContainer.className = "mb-2 p-2 bg-white"
+-  const qrCode = new QRCode(qrContainer);
+-
+-  const updateQR = (url) => {
+-    qrCode.clear()
+-    qrCode.makeCode(url)
+-
+-    const refContainer = document.querySelector('#qrRef');
+-    if (refContainer) refContainer.appendChild(qrContainer);
+-  }
+-
+-  let hostInfoCache = JSON.parse(sessionStorage.getItem('hostInfo'));
+-  let hostManuallySet = false;
+-
+-  if (hostInfoCache) hostManuallySet = true;
+-
+-  const saveHostCache = ({hostAddr, hostPort}, manual) => {
+-    hostInfoCache = {hostAddr, hostPort}
+-    if (manual) {
+-      sessionStorage.setItem('hostInfo', JSON.stringify(hostInfoCache))
+-      hostManuallySet = true;
+-    }
+-  }
+-
+   /**
+    * Permissions:
+    enum class PERM: uint32_t {
+@@ -356,16 +293,6 @@
+   const data = () => {
+     return {
+       platform: '',
+-      editingHost: false,
+-      currentTab: location.hash || '#OTP',
+-      otp: '',
+-      passphrase: '',
+-      otpMessage: '',
+-      otpStatus: 'warning',
+-      deviceName: '',
+-      hostAddr: '',
+-      hostPort: '',
+-      hostName: '',
+       permissionGroups,
+       clients: [],
+       showApplyMessage: false,
+@@ -386,35 +313,10 @@
+     },
+     inject: ['i18n'],
+     data,
+-    computed: {
+-      deepLink() {
+-        return encodeURI(`art://${this.hostAddr}:${this.hostPort}?pin=${this.otp}&passphrase=${this.passphrase}&name=${this.hostName}`);
+-      },
+-      canSaveHost() {
+-        return !!(this.hostAddr && this.hostPort);
+-      }
+-    },
+     created() {
+       this.refreshClients();
+     },
+     methods: {
+-      switchTab(currentTab) {
+-        location.hash = currentTab;
+-        const clients = this.clients;
+-        Object.assign(this, data(), { clients });
+-        hostInfoCache = null;
+-        clearTimeout(resetOTPTimeout);
+-      },
+-      editHost() {
+-        this.editingHost = !this.editingHost;
+-        Object.assign(this, hostInfoCache);
+-      },
+-      saveHost() {
+-        if (!this.canSaveHost) return;
+-        updateQR(this.deepLink);
+-        this.editingHost = false;
+-        saveHostCache(this, true);
+-      },
+       registerDevice(e) {
+         let pin = document.querySelector("#pin-input").value;
+         let name = document.querySelector("#name-input").value;
+@@ -447,67 +349,6 @@
+             }
+           });
+       },
+-      requestOTP() {
+-        if (this.editingHost) return;
+-
+-        fetch("./api/otp", {
+-          credentials: 'include',
+-          headers: {
+-            'Content-Type': 'application/json'
+-          },
+-          method: 'POST',
+-          body: JSON.stringify({ passphrase: this.passphrase, deviceName: this.deviceName })
+-        })
+-        .then(resp => resp.json())
+-        .then(resp => {
+-          if (!resp.status) {
+-            this.otpMessage = resp.message
+-            this.otpStatus = 'danger'
+-            return
+-          }
+-
+-          this.otp = resp.otp
+-          this.hostName = resp.name
+-          this.otpStatus = 'success'
+-          this.otpMessage = this.i18n.t('pin.otp_success')
+-
+-          const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].indexOf(location.hostname) >= 0
+-
+-          if (hostManuallySet) {
+-            Object.assign(this, hostInfoCache);
+-          } else {
+-            this.hostAddr = resp.ip
+-            this.hostPort = parseInt(location.port, 10) - 1
+-
+-            if (!isLocalHost) {
+-              this.hostAddr = location.hostname
+-            }
+-
+-            saveHostCache(this);
+-          }
+-
+-          if (this.hostAddr) {
+-            updateQR(this.deepLink);
+-
+-            if (resetOTPTimeout !== null) clearTimeout(resetOTPTimeout)
+-            resetOTPTimeout = setTimeout(() => {
+-              Object.assign(this, data(), {
+-                otp: this.i18n.t('pin.otp_expired'),
+-                otpMessage: this.i18n.t('pin.otp_expired_msg')
+-              })
+-              resetOTPTimeout = null
+-            }, 3 * 60 * 1000)
+-
+-            if (!isLocalHost) {
+-              setTimeout(() => {
+-                if (window.confirm(this.i18n.t('pin.otp_pair_now'))) {
+-                  window.open(this.deepLink);
+-                }
+-              }, 0)
+-            }
+-          }
+-        })
+-      },
+       clickedApplyBanner() {
+         this.showApplyMessage = false;
+       },
 diff --git a/src_assets/common/assets/web/public/assets/locale/en.json b/src_assets/common/assets/web/public/assets/locale/en.json
 index 6a2dfef8..d60ddbbc 100644
 --- a/src_assets/common/assets/web/public/assets/locale/en.json
@@ -1863,6 +3368,41 @@ index f22b100c..64c7e865 100644
      "lan_encryption_mode": "Режим шифрования LAN",
      "lan_encryption_mode_1": "Включено для поддерживаемых клиентов",
      "lan_encryption_mode_2": "Требуется для всех клиентов",
+diff --git a/src_assets/common/assets/web/theme.js b/src_assets/common/assets/web/theme.js
+index 248c4d2e..77734449 100644
+--- a/src_assets/common/assets/web/theme.js
++++ b/src_assets/common/assets/web/theme.js
+@@ -7,7 +7,7 @@ export const getPreferredTheme = () => {
+         return storedTheme
+     }
+ 
+-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
++    return 'dark'
+ }
+ 
+ const setTheme = theme => {
+diff --git a/src_assets/common/assets/web/troubleshooting.html b/src_assets/common/assets/web/troubleshooting.html
+index abda1507..74e15552 100644
+--- a/src_assets/common/assets/web/troubleshooting.html
++++ b/src_assets/common/assets/web/troubleshooting.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+       <%- header %>
+diff --git a/src_assets/common/assets/web/welcome.html b/src_assets/common/assets/web/welcome.html
+index 08103e34..f40aa9dd 100644
+--- a/src_assets/common/assets/web/welcome.html
++++ b/src_assets/common/assets/web/welcome.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en" data-bs-theme="auto">
++<html lang="en" data-bs-theme="dark">
+ 
+ <head>
+   <%- header %>
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index 5a4ecd7f..db637408 100644
 --- a/tests/CMakeLists.txt
@@ -2052,18 +3592,6 @@ index 00000000..86e9fe36
 +  ASSERT_GE(events.size(), 2); EXPECT_TRUE(events.back().mi.dwFlags & MOUSEEVENTF_LEFTUP);
 +}
 +#endif
-diff --git a/third-party/libdisplaydevice b/third-party/libdisplaydevice
---- a/third-party/libdisplaydevice
-+++ b/third-party/libdisplaydevice
-@@ -1 +1 @@
--Subproject commit f31e46d8736fa6932d34c1417111e60ca507b29f
-+Subproject commit f31e46d8736fa6932d34c1417111e60ca507b29f-dirty
-diff --git a/third-party/tray b/third-party/tray
---- a/third-party/tray
-+++ b/third-party/tray
-@@ -1 +1 @@
--Subproject commit 0309a7cb84aad25079b60c40d1eae0bacd05b26d
-+Subproject commit 0309a7cb84aad25079b60c40d1eae0bacd05b26d-dirty
 diff --git a/tools/dxgi.cpp b/tools/dxgi.cpp
 index f01a5268..d1e327d2 100644
 --- a/tools/dxgi.cpp
@@ -2107,11 +3635,20 @@ index ab3a3fa9..7269f759 100644
        return NO_ERROR;
 diff --git a/windows7-port/CHANGELOG-Windows-7.md b/windows7-port/CHANGELOG-Windows-7.md
 new file mode 100644
-index 00000000..fc16c9b9
+index 00000000..1b2387a6
 --- /dev/null
 +++ b/windows7-port/CHANGELOG-Windows-7.md
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,61 @@
 +# Windows 7 port changes
++
++## Stable release — 2026-07-28
++
++- Marked the `54298570` native-format audio build stable after the user confirmed
++  video, complete screen updates, cursor, tray, pairing, application launch, and
++  system audio on a real Windows 7 SP1 x64 host.
++- Docker build, portable checksums, and recursive PE import audit pass.
++- Added a root stable-release guide and consolidated the original-versus-Win7
++  replacement table and known limitations.
 +
 +- Added isolated `APOLLO_WINDOWS7_PORT` CMake profile.
 +- Added centralized Win7 API compatibility helpers.
@@ -2131,53 +3668,276 @@ index 00000000..fc16c9b9
 +- Fixed the first-frame GDI crash caused by dereferencing an uninitialized DXGI factory.
 +- Added a GDI first-frame log marker and corrected array buffer deallocation.
 +- Limited Win7 GDI encoder probing to libx264 software encoding to remove failed hardware probes and RTSP delay.
++
++## 2026-07-28 cursor/performance cleanup
++
++- Removed bundled virtual-audio material and excluded the real SudoVDA implementation from the Win7 target; only a dependency-free safe stub is linked.
++- Reworked GDI capture to reuse its DC and top-down DIB, fixed frame pacing that could fall to about 5 FPS, and draws one cursor overlay without CAPTUREBLT duplication.
++- Disabled the Windows 7 Mouse Keys workaround that could make the host cursor flash in service sessions.
++- Increased libx264 worker threads/slices from the previous two-thread floor to a bounded CPU-based value.
++- Hard-disabled HDR negotiation, probing, and advertised encoder capability in the Win7 profile.
++- Removed OTP, virtual-display and HDR controls from the Web UI, removed online version checks, and made dark mode the default. Pairing backend endpoints remain unchanged.
++- Documented physical-endpoint WASAPI loopback; no virtual audio driver is compiled or bundled.
++
++## 2026-07-28 audio/composition/tray fixes
++
++- Replaced unsupported pre-Windows-10 event-driven WASAPI loopback with timer-driven packet polling in the Win7 profile.
++- Corrected WASAPI `REFERENCE_TIME` conversion from 100 ns units to milliseconds.
++- Added direct capture of a selected render endpoint and fallback to the active default endpoint when Win7 PolicyConfig cannot route audio.
++- Restored `CAPTUREBLT` with a DWM flush so Explorer drag images, layered windows and menus are captured as part of each complete frame.
++- Forced `SUNSHINE_TRAY=1` when tray support is requested and fixed Win7 `NIM_ADD` ordering by loading a valid icon before registration.
++
++## 2026-07-28 Win7 audio render-clock fix
++
++- Added Microsoft's documented pre-Windows-10-1703 loopback scheduling workaround: an event-driven silent render stream wakes the WASAPI loopback reader.
++- Retained timer polling if the render clock cannot initialize.
++- Added one-shot diagnostics for no packets, all-silent packets, and non-silent packets.
++- Marked complete-frame GDI capture and tray visibility PASS after user confirmation on real Windows 7.
++
++## 2026-07-28 OBS 27.2.4 native-format audio path
++
++- Audited official OBS Studio 27.2.4 `win-wasapi`, including its Windows 7 10 ms polling path and silent render priming.
++- Changed Win7 loopback to prefer the endpoint's exact 32-bit-float `GetMixFormat()` instead of requiring the old Windows audio engine to convert directly to 48 kHz.
++- Added internal stateful sample-rate conversion to Moonlight's required 48 kHz.
++- Audited NAudio, ShareX, and `virtual-audio-capture-grabber-device`; all driver-free approaches reduce to WASAPI loopback, while ShareX's alternative requires an external DirectShow filter.
 diff --git a/windows7-port/README-Windows-7.md b/windows7-port/README-Windows-7.md
 new file mode 100644
-index 00000000..54a77eb1
+index 00000000..3734a79e
 --- /dev/null
 +++ b/windows7-port/README-Windows-7.md
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,25 @@
 +# Apollo portable for Windows 7 SP1 x64 (unofficial)
 +
 +This build is an unofficial compatibility port, not official Apollo support.
 +It requires a physical display. SudoVDA, Windows Graphics Capture, HDR and AV1
-+are unavailable. The GDI capture fallback is software-only and may have higher
-+latency, CPU usage and lower frame rate than current Windows capture paths.
++are unavailable. The optimized GDI capture backend reuses a persistent DIB and
++paces at the requested frame interval, but it remains a software capture path.
++
++## Audio without a bundled driver
++
++Apollo uses Windows 7 WASAPI loopback with the documented silent render-clock
++workaround and does not need its own driver when an active physical playback
++endpoint exists. Connect/enable speakers, headphones,
++HDMI audio, or another trusted Windows 7-compatible render endpoint. Run
++`tools\audio-info.exe` to list device IDs. Normally leave `audio_sink` and
++`virtual_sink` empty so Apollo captures the default playback endpoint; otherwise
++put the selected device ID in `audio_sink`. If Windows reports no active render
++endpoint, system-audio loopback is unavailable and Apollo continues without audio.
++No virtual audio/display driver is bundled or compiled by this Win7 profile.
 +
 +Do not install an Extended Kernel. Install only official Microsoft prerequisites
-+needed by your hardware drivers and SHA-2 servicing state. Windows 7 SP1 must also provide Microsoft D3DCompiler_47 (for example through the official Microsoft update); the Wine implementation is intentionally not bundled. HTTPS certificate
-+verification remains enabled. Start `Apollo.exe` from this directory; service
++needed by your hardware drivers and SHA-2 servicing state. Windows 7 SP1 must also
++provide Microsoft D3DCompiler_47 (for example through the official Microsoft
++update); the Wine implementation is intentionally not bundled. HTTPS certificate
++verification remains enabled. Start `sunshine.exe` from this directory; service
 +scripts are under `scripts/`.
-diff --git a/windows7-port/optional/virtual-audio/README.md b/windows7-port/optional/virtual-audio/README.md
+diff --git a/windows7-port/patches/libdisplaydevice-windows7.patch b/windows7-port/patches/libdisplaydevice-windows7.patch
 new file mode 100644
-index 00000000..4a1bcaf9
+index 00000000..93f19d78
 --- /dev/null
-+++ b/windows7-port/optional/virtual-audio/README.md
-@@ -0,0 +1,7 @@
-+# Optional virtual audio on Windows 7
-+
-+Apollo does not contain a virtual audio kernel driver. The Windows build can use an already installed **signed Windows 7-compatible render endpoint**, including Steam Streaming Speakers when an official compatible Steam driver package is present.
-+
-+The Win7 port first uses the configured/default WASAPI render endpoint. If Windows has no default endpoint, it falls back to the first active render endpoint. If no active endpoint exists, install a trusted signed virtual audio driver separately or enable a physical audio device.
-+
-+No driver binary is bundled here, and certificate validation is not disabled. Do not install an unsigned or Windows 10-only audio driver.
-diff --git a/windows7-port/optional/virtual-display/README.md b/windows7-port/optional/virtual-display/README.md
++++ b/windows7-port/patches/libdisplaydevice-windows7.patch
+@@ -0,0 +1,38 @@
++diff --git a/src/windows/win_api_layer.cpp b/src/windows/win_api_layer.cpp
++index 64bb3dd..8b93fb2 100644
++--- a/src/windows/win_api_layer.cpp
+++++ b/src/windows/win_api_layer.cpp
++@@ -23,6 +23,25 @@
++ 
++ namespace display_device {
++   namespace {
+++    unsigned int getSystemDpiCompatible() {
+++      using GetDpiForSystemFn = UINT(WINAPI *)();
+++      if (const auto user32 = GetModuleHandleW(L"user32.dll")) {
+++        if (const auto get_dpi_for_system = reinterpret_cast<GetDpiForSystemFn>(GetProcAddress(user32, "GetDpiForSystem"))) {
+++          return get_dpi_for_system();
+++        }
+++      }
+++
+++      const auto desktop_dc = GetDC(nullptr);
+++      if (!desktop_dc) {
+++        DD_LOG(warning) << "Failed to acquire desktop DC for the Windows 7 DPI fallback; assuming 96 DPI.";
+++        return 96;
+++      }
+++
+++      const auto dpi = GetDeviceCaps(desktop_dc, LOGPIXELSX);
+++      ReleaseDC(nullptr, desktop_dc);
+++      return dpi > 0 ? static_cast<unsigned int>(dpi) : 96U;
+++    }
+++
++     /** @brief Dumps the result of @see queryDisplayConfig into a string */
++     std::string dumpPath(const DISPLAYCONFIG_PATH_INFO &info) {
++       std::ostringstream output;
++@@ -685,6 +704,6 @@ namespace display_device {
++     }
++ 
++     const auto width {static_cast<double>(*enum_data.m_width) / static_cast<double>(source_mode.width)};
++-    return Rational {static_cast<unsigned int>(std::round((static_cast<double>(GetDpiForSystem()) / 96. / width) * 100)), 100};
+++    return Rational {static_cast<unsigned int>(std::round((static_cast<double>(getSystemDpiCompatible()) / 96. / width) * 100)), 100};
++   }
++ }  // namespace display_device
+diff --git a/windows7-port/patches/tray-windows7.patch b/windows7-port/patches/tray-windows7.patch
 new file mode 100644
-index 00000000..6d218099
+index 00000000..edb8c688
 --- /dev/null
-+++ b/windows7-port/optional/virtual-display/README.md
-@@ -0,0 +1,5 @@
-+# Optional virtual display on Windows 7
++++ b/windows7-port/patches/tray-windows7.patch
+@@ -0,0 +1,50 @@
++diff --git a/src/tray_windows.c b/src/tray_windows.c
++index 61b7802..c03a301 100644
++--- a/src/tray_windows.c
+++++ b/src/tray_windows.c
++@@ -231,23 +231,40 @@ int tray_init(struct tray *tray) {
++   UpdateWindow(hwnd);
++ 
++   memset(&nid, 0, sizeof(nid));
++-  nid.cbSize = sizeof(NOTIFYICONDATA);
+++  // Windows 7 Explorer accepts the V3 layout. A newer SDK may make sizeof(nid)
+++  // advertise a structure revision unknown to the old shell and reject NIM_ADD.
+++  nid.cbSize = NOTIFYICONDATA_V3_SIZE;
++   nid.hWnd = hwnd;
++   nid.uID = 0;
++   nid.uFlags = NIF_ICON | NIF_MESSAGE;
++   nid.uCallbackMessage = WM_TRAY_CALLBACK_MESSAGE;
++-  Shell_NotifyIcon(NIM_ADD, &nid);
+++  nid.hIcon = _fetch_icon(tray->icon, REGULAR);
+++  if (nid.hIcon == NULL || !Shell_NotifyIcon(NIM_ADD, &nid)) {
+++    return -1;
+++  }
+++
+++  // Windows 7 supports the V4 notification behavior, but it must be selected
+++  // only after the icon has been added successfully.
+++  nid.uVersion = NOTIFYICON_VERSION_4;
+++  Shell_NotifyIcon(NIM_SETVERSION, &nid);
++ 
++   tray_update(tray);
++   return 0;
++ }
++ 
++ int tray_loop(int blocking) {
++-  MSG msg;
+++  MSG msg = {0};
+++  BOOL have_message;
++   if (blocking) {
++-    GetMessage(&msg, hwnd, 0, 0);
+++    have_message = GetMessage(&msg, hwnd, 0, 0);
+++    if (have_message <= 0) {
+++      return have_message == 0 ? -1 : (int) GetLastError();
+++    }
++   } else {
++-    PeekMessage(&msg, hwnd, 0, 0, PM_REMOVE);
+++    have_message = PeekMessage(&msg, hwnd, 0, 0, PM_REMOVE);
+++    if (!have_message) {
+++      return 0;
+++    }
++   }
++   if (msg.message == WM_QUIT) {
++     return -1;
+diff --git a/windows7-port/reports/audio-capture-windows7.md b/windows7-port/reports/audio-capture-windows7.md
+new file mode 100644
+index 00000000..fba2528c
+--- /dev/null
++++ b/windows7-port/reports/audio-capture-windows7.md
+@@ -0,0 +1,95 @@
++# Windows 7 audio-capture audit
 +
-+The SudoVDA package included by upstream Apollo is **not compatible with Windows 7**. Its INF declares UMDF 2.25 and the IddCx indirect-display extension; these technologies are not provided by Windows 7. Changing the INF OS version would not port the driver.
++## Verified source path
 +
-+For safety the Win7 portable release does not package or auto-install SudoVDA. Apollo continues with an attached physical display and the GDI capture backend. A separate signed Windows 7/WDDM virtual display driver may be used only if it exposes a normal attached desktop display; Apollo does not claim or install one.
++Apollo captures the system mix in `src/platform/windows/audio.cpp`, passes interleaved
++48 kHz float samples to `src/audio.cpp`, encodes them with Opus, and sends the encoded
++packets through the existing RTP audio channel. The encoder and RTP path contain no
++Windows-version-specific audio APIs. The Win7 compatibility work is therefore isolated
++to endpoint selection, WASAPI initialization, packet scheduling, and recovery.
++
++## Win7-compatible paths
++
++| Path | Windows 7 capability | Apollo disposition |
++| - | - | - |
++| WASAPI shared render-endpoint loopback (`IMMDevice`, `IAudioClient`, `IAudioCaptureClient`) | Native since Vista; captures the audio-engine system mix | Primary implementation |
++| Silent event-driven render clock (`IAudioRenderClient`) | Microsoft's documented workaround for pre-Windows 10 1703 loopback clients | Implemented; wakes the Win7 capture reader without producing audible output |
++| Timer-polled WASAPI loopback | Works without capture events | Retained as fallback if the render clock cannot initialize |
++| Explicit active render endpoint | Native `IMMDeviceEnumerator::GetDevice` | Implemented for configured endpoint IDs |
++| Default render endpoint | Native `GetDefaultAudioEndpoint(eRender, eConsole)` | Primary selection; first active render endpoint is the recovery path |
++| Hardware loopback / “Stereo Mix” | Optional and driver-specific | Not required and not selected automatically; may be enabled by the user, but it is not a universal replacement |
++| `waveIn*` / DirectSound Capture | Win7-compatible capture-device APIs, but they record an input endpoint, not the general render mix | Rejected as an automatic system-audio fallback; would capture a microphone unless the driver exposes Stereo Mix |
++| Media Foundation audio capture | Available on Win7, but does not provide a separate universal system-loopback source | No benefit over WASAPI for this task |
++| Vendor/virtual audio endpoint | Depends on an installed signed driver | Supported as an ordinary active render endpoint; no driver is bundled |
++
++## APIs deliberately not used on Win7
++
++| Newer mechanism | Reason |
++| - | - |
++| `IAudioClient2`, `IAudioClient3` | Windows 8/10 additions; unnecessary for endpoint loopback |
++| `ActivateAudioInterfaceAsync` and process-loopback activation parameters | Modern app/process loopback path; unavailable on Windows 7 |
++| AudioGraph / WinRT audio APIs | Not available on Windows 7 and would introduce WinRT/API-set dependencies |
++| Capture-event signaling on the loopback client itself | Microsoft documents that this does not work before Windows 10 1703 |
++
++## Failure handling and diagnostics
++
++- Failure of the silent render clock falls back once to timer polling; Apollo continues.
++- Endpoint removal returns `reinit` and uses the existing audio reinitialization loop.
++- Missing Windows Audio service or an unusable endpoint disables only stream audio.
++- After 32 packets Apollo logs whether non-silent packets were observed.
++- After repeated empty polls Apollo logs that no WASAPI packets are being produced.
++- No error is repeated on every audio move/packet.
++- DRM-protected audio can be unavailable to loopback by Windows design.
++
++## Evidence from the user's Win7 host
++
++The supplied `audio-info.exe` screenshot shows one active stereo render endpoint,
++`Динамики (Устройство с поддержкой High Definition Audio)`. It does not show a second
++active virtual render endpoint. This is sufficient for standard WASAPI loopback, but
++sound must actually be routed to that endpoint and the Windows Audio service must be
++running. The screenshot confirms enumeration/activation only; it does not prove that
++non-silent loopback packets were received.
++
++## References
++
++- Microsoft: https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording
++- Microsoft `IAudioClient::Initialize`: https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize
++- Microsoft device formats: https://learn.microsoft.com/en-us/windows/win32/coreaudio/device-formats
++- Microsoft `IAudioClient::Start`: https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-start
++
++## Current validation status
++
++Compilation and PE-import validation completed successfully in Docker. The user
++tested the exact native-format build on real Windows 7 SP1 x64 and confirmed that
++non-silent system audio is received by the Moonlight client. System audio, tray
++visibility, and complete GDI screen updates are **PASS on real Windows 7**.
++
++
++## OBS Studio 27.2.4 source comparison
++
++Official OBS tag `27.2.4` (`aab14ba29a759037e42610f127ba844f17dbd416`) was inspected because it is the final OBS 27 release used on Windows 7. Its `plugins/win-wasapi/win-wasapi.cpp` path does three relevant things:
++
++1. Calls `IAudioClient::GetMixFormat()` and initializes loopback with that native format.
++2. Explicitly polls every 10 ms because its source says Windows 7 does not wake for LOOPBACK.
++3. Primes a silent render buffer to prevent the endpoint stream from stopping during silence.
++
++Apollo already had timer polling and now has a stronger continuous silent render clock. The remaining difference was native-format capture. The Win7 profile now prefers the exact 32-bit-float native mix format and performs stateful interleaved linear sample-rate conversion inside Apollo when the endpoint is not 48 kHz. The Windows 10/11 capture path is unchanged.
++
++OBS 27.2.4 also contains hotfix commit `b718aa41f47ae893dea89e569f6533190e4409bb`, which disables its RTWQ work-queue path before Windows 10 build 15063. Apollo does not use RTWQ, so no RTWQ code or dependency was imported.
++
++Official source:
++
++- https://github.com/obsproject/obs-studio/tree/27.2.4/plugins/win-wasapi
++- https://github.com/obsproject/obs-studio/commit/b718aa41f47ae893dea89e569f6533190e4409bb
++- https://obsproject.com/blog/obs-studio-27-release-notes
++
++## Other open-source recorders/libraries checked
++
++| Project | System-audio mechanism | Different usable Win7 mechanism? |
++| - | - | - |
++| NAudio `WasapiLoopbackCapture` | WASAPI loopback on a selected render endpoint | No; same Windows audio-engine source |
++| ShareX | FFmpeg DirectShow input named `virtual-audio-capturer` | Requires a separately installed DirectShow filter |
++| `virtual-audio-capture-grabber-device` used by ShareX | Native `GetMixFormat`, timer-polled WASAPI loopback, plus a continuous silent render thread | Same mechanism now implemented directly in Apollo; its DLL is not bundled |
++| ScreenToGif current source | Current releases require modern .NET/Windows | Not a Win7 solution |
++
++No recorder contained a second undocumented Win7 API that captures the system mix independently of the Windows audio engine. The viable driver-free Win7 solution is native-format WASAPI render-endpoint loopback with polling/silent-render keepalive. The other general solution is an external virtual/DirectShow audio driver, which is intentionally not bundled.
 diff --git a/windows7-port/reports/compatibility-report.md b/windows7-port/reports/compatibility-report.md
 new file mode 100644
-index 00000000..fa493820
+index 00000000..c9937766
 --- /dev/null
 +++ b/windows7-port/reports/compatibility-report.md
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,88 @@
 +# Apollo Windows 7 x64 compatibility report
 +
 +Unofficial port of the official `https://github.com/ClassicOldSong/Apollo.git`, based on commit `adc5c5a0bd80831ce495434bb16aee2cd4175fb8` (`master`, 2026-05-21T18:31:13+08:00, `v0.4.8-24-gadc5c5a0`). This is not official Apollo Windows 7 support.
@@ -2201,17 +3961,20 @@ index 00000000..fa493820
 +
 +## Weighted functionality
 +
-+The previous build was tested on real Windows 7 SP1 x64: startup, Web UI, client acceptance and application listing worked, while capture and configured commands failed. The rebuilt release addresses the exact logged failures, but those paths require another real-Win7 run. No percentage is reported before capture/latency/FPS benchmarks; assigning a numeric value now would violate the measurable-evidence requirement.
++The stable build was tested on real Windows 7 SP1 x64. The user confirms startup,
++Web UI, pairing, application launch, input, complete-frame streaming, cursor, tray,
++and system audio on the client. No arbitrary percentage is reported without
++repeatable latency/FPS/quality benchmarks.
 +
 +| Подсистема | Вес | Сохранено | Вклад |
 +| - | -: | -: | -: |
-+| Сетевой стриминг | 20% | Control plane/client acceptance confirmed; media stream requires retest | Не измерено |
-+| Захват изображения | 20% | Direct physical-display GDI fallback rebuilt; requires retest | Не измерено |
++| Сетевой стриминг | 20% | PASS: stable media streaming confirmed on real Win7 | Не измерено |
++| Захват изображения | 20% | PASS on real Win7: stable complete-frame GDI streaming confirmed by user | Не измерено |
 +| Аппаратное кодирование | 15% | Требуется GPU/driver test | Не измерено |
-+| Аудио | 10% | Требуется Win7 WASAPI test | Не измерено |
-+| Управление | 10% | Keyboard/mouse retained; touch/pen mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
++| Аудио | 10% | PASS: system audio reaches the Moonlight client | Не измерено |
++| Управление | 10% | PASS for keyboard/mouse; touch mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
 +| Web UI и pairing | 10% | Web UI and client acceptance confirmed on real Win7 | Не измерено |
-+| Запуск приложений | 5% | Application list confirmed; command launch fallback rebuilt and requires retest | Не измерено |
++| Запуск приложений | 5% | PASS on the tested real-Win7 workflow | Не измерено |
 +| Виртуальный дисплей | 5% | 0% | 0% |
 +| Дополнительные функции | 5% | Требуется тестирование | Не измерено |
 +
@@ -2235,14 +3998,40 @@ index 00000000..fa493820
 +- `GetHostNameW` and `GetDpiForSystem` loader failures are absent from rebuilt PE imports.
 +- Web UI, HTTPS startup, client acceptance and application listing were observed on real Windows 7.
 +- The display failure originated in `QueryDisplayConfig`/DXGI discovery, followed by rejection of the YUV444 `SV_ViewportArrayIndex` shader. Both paths are avoided in the Win7 profile.
-+- GDI capture, encoder startup, and configured command launch compile and pass PE audit but remain `NOT TESTED` for this rebuilt binary on real Windows 7.
++- GDI capture and encoder startup are confirmed working on real Windows 7, including complete Explorer icon movement updates. Native-format WASAPI system audio is confirmed working on the Moonlight client.
 +- Missing ViGEmBus is now non-fatal and disables only virtual gamepad support.
++
++## Final Win7 build policy (2026-07-28)
++
++The Win7 target no longer compiles the SudoVDA implementation or any virtual-audio driver. Link compatibility is preserved with a small virtual-display stub that only returns unavailable; no driver protocol or WDK headers are used by that object. Audio uses standard Windows 7 WASAPI loopback from an active playback endpoint.
++
++HDR is forced off at RTSP negotiation, encoder capability reporting, and probing. GDI capture now reuses capture resources, limits pacing to one frame interval instead of accepting the former 200 ms stall, draws one cursor explicitly, and avoids the Win7 Mouse Keys workaround associated with host cursor flashing. Software H.264 uses a bounded CPU-based thread/slice count. These are code-path improvements, not a measured performance claim; FPS and cursor stability remain subject to testing on the user’s Windows 7 host.
++
++The Web UI contains PIN pairing but no OTP controls, no online release/version check, no virtual-display or HDR controls, and defaults to the dark theme. Backend pairing behavior was intentionally left unchanged.
++
++
++## Confirmed real-Win7 status (2026-07-28)
++
++The user confirms that the optimized complete-frame GDI capture, Explorer tray
++icon, and native-format WASAPI client audio work on the real Windows 7 host.
++These items are marked PASS. The audio path implements Microsoft's
++pre-Windows-10-1703 silent render-stream clock, retains timer polling as a
++fallback, and converts the endpoint's native sample rate to Moonlight's 48 kHz.
++See `audio-capture-windows7.md`.
++
++## Stable release confirmation (2026-07-28)
++
++The user reports that the final `54298570` build works stably with both the
++previously repaired video/tray paths and the new system-audio path. Docker build,
++checksums, and recursive PE audit also pass. This confirms the core physical-display
++Moonlight streaming workflow on the tested Windows 7 SP1 x64 host. It does not
++make SudoVDA, HDR, AV1, or untested hardware/driver combinations supported.
 diff --git a/windows7-port/reports/disabled-features.md b/windows7-port/reports/disabled-features.md
 new file mode 100644
-index 00000000..53054bc2
+index 00000000..f00e2d9f
 --- /dev/null
 +++ b/windows7-port/reports/disabled-features.md
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,23 @@
 +# Disabled or unavailable features in the Windows 7 profile
 +
 +| Feature | Scope | Reason | Fallback |
@@ -2256,12 +4045,22 @@ index 00000000..53054bc2
 +
 +| YUV444 planar viewport shader | Win7 only | D3D compiler rejects the `SV_ViewportArrayIndex` vertex output used by this path | H.264 SDR-compatible shader paths remain enabled |
 +| Virtual gamepad when ViGEmBus is absent | Affected installation only | No usable ViGEmBus device is installed | Gamepad is disabled non-fatally; keyboard, mouse and touch fallback remain available |
++
++## 2026-07-28 build policy
++
++| Feature | State in Win7 build | Runtime behavior |
++| - | - | - |
++| SudoVDA virtual display | Not compiled or bundled | A small dependency-free stub reports unavailable; Apollo uses a physical display |
++| Virtual audio driver | Not compiled or bundled | WASAPI loopback captures an active physical/trusted render endpoint; otherwise streaming continues without audio |
++| HDR | Hard-disabled | Client HDR requests are forced to SDR; HDR probing and encoder capability advertisement are skipped |
++| OTP pairing UI | Hidden in Web UI only | PIN pairing remains; backend pairing code and API routes are unchanged |
++| Online version check | Disabled in Web UI | No GitHub release/version request is issued |
 diff --git a/windows7-port/reports/replaced-functions.md b/windows7-port/reports/replaced-functions.md
 new file mode 100644
-index 00000000..3732d864
+index 00000000..8f7f3a36
 --- /dev/null
 +++ b/windows7-port/reports/replaced-functions.md
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,30 @@
 +# Replaced functions and technologies
 +
 +| № | Исходная функция или технология | Файл и строка | Причина несовместимости | Замена для Windows 7 | Состояние | Потеря относительно оригинала | Сохранено функций |
@@ -2285,18 +4084,25 @@ index 00000000..3732d864
 +| 16 | Repeated SudoVDA device probing | `src/platform/windows/virtual_display.cpp`, `src/process.cpp` | IddCx virtual display cannot work on Win7 | Return unavailable immediately and use physical display | Rebuilt | No built-in virtual display | Physical monitor remains available |
 +| 17 | Fatal status for missing ViGEmBus | `src/platform/windows/input.cpp` | Gamepad is optional and must not make Win7 startup fatal | One warning; gamepad disabled while keyboard/mouse/touch remain active | Rebuilt | No virtual gamepad without compatible bus driver | Other input paths preserved |
 +
-+| 12 | GDI capture cursor | `src/platform/windows/display_gdi.cpp` | `CAPTUREBLT` does not draw the mouse cursor | `GetCursorInfo` + `GetIconInfo` + `DrawIconEx` with monitor origin/hotspot | Built; real Win7 retest required | Animated/special cursor parity not measured | Not measured |
-+| 13 | Default WASAPI endpoint | `src/platform/windows/audio.cpp` | Win7 may have active endpoints but no assigned default endpoint | First active render endpoint fallback | Built; real Win7 retest required | Selection may differ from user preference | Functional fallback |
-+| 14 | Display reconnect detection | `src/platform/windows/display_gdi.cpp` | GDI capture DC becomes stale after display mode/topology changes | Periodic `EnumDisplaySettingsExW`, then capture reinitialization | Built; real Win7 retest required | Up to 1 second detection delay | Functional fallback |
++| 18 | GDI capture cursor | `src/platform/windows/display_gdi.cpp` | `CAPTUREBLT` does not draw the mouse cursor | `GetCursorInfo` + `GetIconInfo` + `DrawIconEx` with monitor origin/hotspot | PASS on real Win7 | Animated/special cursor parity not measured | Normal cursor preserved |
++| 19 | Default WASAPI endpoint | `src/platform/windows/audio.cpp` | Win7 may have active endpoints but no assigned default endpoint | First active render endpoint fallback | PASS as part of confirmed client audio path | Selection may differ from user preference | Functional fallback |
++| 20 | Display reconnect detection | `src/platform/windows/display_gdi.cpp` | GDI capture DC becomes stale after display mode/topology changes | Periodic `EnumDisplaySettingsExW`, then capture reinitialization | Built; real Win7 retest required | Up to 1 second detection delay | Functional fallback |
++
++| 21 | Pre-Windows-10-1703 WASAPI loopback event behavior | `src/platform/windows/audio.cpp` | Win7 loopback capture does not signal its own event | Silent shared-mode `IAudioRenderClient` event clock; timer polling fallback | PASS on real Win7 | One silent render client; no audible output | Core client audio preserved |
++
++| 22 | Forced 48 kHz WASAPI conversion on Win7 | `src/platform/windows/audio.cpp` | OBS 27.2.4 captures the native mix format; old Windows Audio Engine conversion can initialize yet fail to produce usable loopback data | Exact `GetMixFormat()` float capture plus Apollo-side stateful conversion to 48 kHz | PASS on real Win7; client sound confirmed | Linear conversion may have lower fidelity than a band-limited resampler for non-48-kHz endpoints | Core stereo client audio preserved |
 diff --git a/windows7-port/reports/test-results.md b/windows7-port/reports/test-results.md
 new file mode 100644
-index 00000000..0fd75453
+index 00000000..b96ae5f9
 --- /dev/null
 +++ b/windows7-port/reports/test-results.md
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,112 @@
 +# Test results
 +
-+The user tested the previous build on a real Windows 7 SP1 x64 system. Docker/Wine results are build validation only and are never reported as Windows 7 PASS. Capture and command-launch fixes made after that test require another real-Win7 run.
++The user tested the current port on a real Windows 7 SP1 x64 system. Docker/Wine
++results are build validation only. The user confirms stable streaming, complete
++screen updates (including moved Explorer icons), a visible tray icon, and system
++audio on the Moonlight client.
 +
 +| Test | Status | Evidence / limitation |
 +| - | - | - |
@@ -2308,17 +4114,17 @@ index 00000000..0fd75453
 +| Web UI / HTTPS | PASS | User reports that the site works on real Win7; log shows the HTTPS control plane started |
 +| Client connection / pairing | PASS | User reports that Apollo accepts clients on real Win7 |
 +| Application list | PASS | User reports that the game/application list is available on real Win7 |
-+| Application launch / command scripts | NOT TESTED | Previous build did not execute the configured script. Win7 process creation now avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST`; the rebuilt binary needs a real-Win7 retest |
-+| Keyboard / mouse | PARTIAL | Mouse touch state/normalization/reset unit tests pass under Wine; real interactive Win7 input remains NOT TESTED |
++| Application launch / command scripts | PASS | User confirms the repaired stable workflow on real Win7; process creation avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST` |
++| Keyboard / mouse | PASS | User confirms normal interactive input on real Win7; touch state/normalization/reset tests also pass under Wine |
 +| Virtual gamepad | NOT SUPPORTED ON TEST SYSTEM | ViGEmBus is not installed. Apollo now logs one non-fatal warning and leaves keyboard/mouse available |
-+| System audio / stereo / A/V sync | NOT TESTED | Requires Win7 WASAPI endpoint and stream test |
-+| Physical-display discovery | NOT TESTED | Previous build failed because libdisplaydevice returned `ERROR_NOT_SUPPORTED`; rebuilt Win7 path uses `EnumDisplayDevicesW`/`EnumDisplaySettingsExW` and needs retest |
-+| GDI BitBlt capture | NOT TESTED | Previous build failed before capture initialization. Rebuilt backend no longer requires DXGI output discovery and needs retest |
-+| H.264 software encoding | NOT TESTED | Incompatible `SV_ViewportArrayIndex` shader is excluded in the rebuilt Win7 profile; capture/stream benchmark still required |
++| System audio / stereo | PASS | User confirms that the native-format OBS-derived WASAPI build sends system audio to the Moonlight client |
++| Physical-display discovery | PASS | Confirmed by the user on real Windows 7 |
++| GDI BitBlt capture | PASS | User confirms stable high-quality streaming and complete screen updates on real Windows 7 |
++| H.264 software encoding | PASS | Stable high-quality stream confirmed by the user; no formal FPS/latency benchmark recorded |
 +| NVENC / AMF / Intel QSV / HEVC | NOT TESTED | Requires compatible physical GPU, Win7 driver and client |
 +| Virtual display | NOT SUPPORTED ON WINDOWS 7 | SudoVDA uses IddCx/UMDF 2.25 |
 +| HDR / AV1 | NOT SUPPORTED ON WINDOWS 7 | Win7 desktop/capture and current driver constraints |
-+| Multi-monitor / lock / reconnect / resolution changes | NOT TESTED | Requires clean Win7 VM or hardware |
++| Multi-monitor / lock / reconnect / resolution changes | PARTIAL | Normal physical-display streaming is confirmed; multi-monitor, lock and topology-change cases were not separately tested |
 +
 +## Automated touch tests
 +
@@ -2354,3 +4160,52 @@ index 00000000..0fd75453
 +- Touch backend CTest under Wine: **PASS** (1/1).
 +- Pairing tests under Wine: **PASS** (9/9).
 +- GDI cursor overlay, Explorer tray icon, display reconnect, and WASAPI endpoint fallback on a real Windows 7 host: **NOT TESTED** for this new build; the preceding GDI streaming build was reported stable by the user.
++
++## Cursor/performance/UI rebuild (2026-07-28)
++
++- Production Web UI build: **PASS** (143 modules).
++- Full Docker MinGW-w64 compile and link: **PASS**.
++- Recursive PE audit after packaging: **PASS**; no forbidden Win8/10 touch, DPI, resolver, synchronization, API-set, UCRT, or debug-runtime import.
++- Win7 target object selection: **PASS**; `virtual_display_win7_stub.cpp` is present and real `virtual_display.cpp` is absent.
++- Packaged virtual driver files (`.sys`, `.cat`, `.inf`, `.cer`): **none**.
++- Cursor stability and throughput on real Windows 7 hardware: **NOT TESTED** for this exact binary; the code removes the identified duplicate-cursor and 200 ms pacing paths, but measured FPS must come from a host retest.
++- HDR: **NOT SUPPORTED ON WINDOWS 7** and deliberately forced to SDR.
++- Physical-endpoint WASAPI audio: **NOT TESTED** for this exact binary.
++
++## Audio/composition/tray rebuild (2026-07-28)
++
++- `src/platform/windows/audio.cpp` Win7 timer polling/direct endpoint path: **COMPILE PASS**.
++- Full-frame GDI `SRCCOPY | CAPTUREBLT` with DWM synchronization: **COMPILE PASS**.
++- `system_tray.cpp` and `third-party/tray/src/tray_windows.c` included in the Win7 executable: **COMPILE PASS**.
++- Full native link: **PASS**.
++- Recursive PE import audit: **PASS**, 6 PE files and 0 unsupported findings.
++- Explorer icon dragging/full-frame updates and tray visibility: **PASS on real Windows 7**, confirmed by the user.
++- Audio: **FAIL on the preceding binary**; new render-clock build requires retest.
++
++
++## Win7 WASAPI render-clock rebuild (2026-07-28)
++
++- Full static audit of the Apollo capture-to-Opus path: **PASS**; no Windows 8/10 audio interface is required.
++- Microsoft pre-1703 event-driven silent-render-clock workaround: **COMPILE PASS**.
++- Timer polling retained as a safe fallback: **COMPILE PASS**.
++- One-shot no-packet versus silent-packet diagnostics: **COMPILE PASS**.
++- Real Windows 7 non-silent stream audio: **NOT TESTED for this exact binary**.
++- Full-screen updates and tray icon: **PASS on real Windows 7**, confirmed by the user.
++
++
++## OBS 27.2.4 native-format audio rebuild (2026-07-28)
++
++- Official OBS Studio 27.2.4 `win-wasapi` source audit: **PASS**.
++- Native `GetMixFormat()` Win7 loopback path: **COMPILE PASS**.
++- Apollo-side conversion from native rate to Moonlight 48 kHz: **COMPILE PASS**.
++- Existing Windows 10/11 code path remains conditionally unchanged.
++- Real Windows 7 client audio: **PASS**, confirmed by the user with this build.
++
++## Stable user acceptance (2026-07-28)
++
++- Startup, Web UI, PIN pairing and application launch: **PASS**.
++- Complete-frame GDI streaming, cursor and tray: **PASS**.
++- Native-format WASAPI system audio on the Moonlight client: **PASS**.
++- Full portable-folder SHA-256 verification: **PASS**.
++- Recursive PE audit: **PASS**, 6 files and 0 unsupported imports.
++- SudoVDA virtual display and HDR: **NOT SUPPORTED ON WINDOWS 7**.
