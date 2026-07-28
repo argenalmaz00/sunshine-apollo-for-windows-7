@@ -2,7 +2,6 @@
  * @file src/platform/windows/input.cpp
  * @brief Definitions for input handling on Windows.
  */
-#define WINVER 0x0A00
 
 // platform includes
 #include <Windows.h>
@@ -16,13 +15,14 @@
 
 // local includes
 #include "keylayout.h"
+#include "input_touch_backend.h"
 #include "misc.h"
 #include "src/config.h"
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 
-#ifdef __MINGW32__
+#if defined(__MINGW32__) && !defined(APOLLO_WINDOWS7_PORT)
 // DECLARE_HANDLE(HSYNTHETICPOINTERDEVICE);
 WINUSERAPI HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE pointerType, ULONG maxCount, POINTER_FEEDBACK_MODE mode);
 WINUSERAPI BOOL WINAPI InjectSyntheticPointerInput(HSYNTHETICPOINTERDEVICE device, CONST POINTER_TYPE_INFO *pointerInfo, UINT32 count);
@@ -204,7 +204,11 @@ namespace platf {
       VIGEM_ERROR status = vigem_connect(client.get());
       if (!VIGEM_SUCCESS(status)) {
         // Log a special fatal message for this case to show the error in the web UI
+#ifdef APOLLO_WINDOWS7_PORT
+        BOOST_LOG(warning) << "ViGEmBus is unavailable on Windows 7. Gamepad input is disabled; keyboard, mouse and touch fallback remain available."sv;
+#else
         BOOST_LOG(fatal) << "ViGEmBus is not installed or running. You must install ViGEmBus for gamepad support!"sv;
+#endif
       } else {
         vigem_disconnect(client.get());
       }
@@ -447,9 +451,11 @@ namespace platf {
 
     vigem_t *vigem;
 
+#ifndef APOLLO_WINDOWS7_PORT
     decltype(CreateSyntheticPointerDevice) *fnCreateSyntheticPointerDevice;
     decltype(InjectSyntheticPointerInput) *fnInjectSyntheticPointerInput;
     decltype(DestroySyntheticPointerDevice) *fnDestroySyntheticPointerDevice;
+#endif
   };
 
   input_t input() {
@@ -462,10 +468,16 @@ namespace platf {
       raw.vigem = nullptr;
     }
 
-    // Get pointers to virtual touch/pen input functions (Win10 1809+)
-    raw.fnCreateSyntheticPointerDevice = (decltype(CreateSyntheticPointerDevice) *) GetProcAddress(GetModuleHandleA("user32.dll"), "CreateSyntheticPointerDevice");
-    raw.fnInjectSyntheticPointerInput = (decltype(InjectSyntheticPointerInput) *) GetProcAddress(GetModuleHandleA("user32.dll"), "InjectSyntheticPointerInput");
-    raw.fnDestroySyntheticPointerDevice = (decltype(DestroySyntheticPointerDevice) *) GetProcAddress(GetModuleHandleA("user32.dll"), "DestroySyntheticPointerDevice");
+#ifndef APOLLO_WINDOWS7_PORT
+    // Get pointers to virtual touch/pen input functions (Win10 1809+).
+    // These must never become static imports because older Windows loaders
+    // reject the process before capability fallback code can run.
+    const auto user32 = GetModuleHandleW(L"user32.dll");
+    raw.fnCreateSyntheticPointerDevice = (decltype(CreateSyntheticPointerDevice) *) GetProcAddress(user32, "CreateSyntheticPointerDevice");
+    raw.fnInjectSyntheticPointerInput = (decltype(InjectSyntheticPointerInput) *) GetProcAddress(user32, "InjectSyntheticPointerInput");
+    raw.fnDestroySyntheticPointerDevice = (decltype(DestroySyntheticPointerDevice) *) GetProcAddress(user32, "DestroySyntheticPointerDevice");
+
+#endif
 
     return result;
   }
@@ -487,6 +499,7 @@ namespace platf {
     }
   }
 
+#ifndef APOLLO_WINDOWS7_PORT
   /**
    * @brief Calls InjectSyntheticPointerInput() and switches input desktops if required.
    * @details Must only be called if InjectSyntheticPointerInput() is available.
@@ -508,6 +521,8 @@ namespace platf {
     }
     return true;
   }
+
+#endif
 
   void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
     INPUT i {};
@@ -663,9 +678,44 @@ namespace platf {
   struct client_input_raw_t: public client_input_t {
     client_input_raw_t(input_t &input) {
       global = (input_raw_t *) input.get();
+      const auto requested = win_touch::parse_touch_input_backend(config::input.touch_input_backend);
+#ifdef APOLLO_WINDOWS7_PORT
+      if (requested == win_touch::touch_input_backend_e::synthetic_pointer) {
+        touch_disabled = true;
+        BOOST_LOG(warning) << "Synthetic Pointer is unavailable in the Windows 7 build; touch input disabled";
+      } else if (requested == win_touch::touch_input_backend_e::disabled) {
+        touch_disabled = true; BOOST_LOG(info) << "Touch input backend: disabled";
+      } else {
+        touch_backend = win_touch::create_touch_backend(requested, config::input.virtual_hid_touch_device);
+        touch_disabled = !touch_backend;
+      }
+#else
+      const bool synthetic_available = global->fnCreateSyntheticPointerDevice &&
+                                       global->fnInjectSyntheticPointerInput &&
+                                       global->fnDestroySyntheticPointerDevice;
+      if (requested == win_touch::touch_input_backend_e::mouse || requested == win_touch::touch_input_backend_e::virtual_hid) {
+        touch_backend = win_touch::create_touch_backend(requested, config::input.virtual_hid_touch_device);
+        touch_disabled = !touch_backend;
+      } else if (requested == win_touch::touch_input_backend_e::disabled) {
+        touch_disabled = true;
+        BOOST_LOG(info) << "Touch input backend: disabled";
+      } else if (synthetic_available) {
+        BOOST_LOG(info) << "Touch input backend: synthetic_pointer";
+      } else if (requested == win_touch::touch_input_backend_e::auto_select) {
+        BOOST_LOG(warning) << "Synthetic Pointer API is unavailable; trying compatible touch backends";
+        touch_backend = win_touch::create_touch_backend(requested, config::input.virtual_hid_touch_device);
+        touch_disabled = !touch_backend;
+      } else {
+        touch_disabled = true;
+        BOOST_LOG(warning) << "Synthetic Pointer API is unavailable; touch input disabled";
+      }
+#endif
+      auto_backend = requested == win_touch::touch_input_backend_e::auto_select;
     }
 
     ~client_input_raw_t() override {
+      if (touch_backend) touch_backend->reset();
+#ifndef APOLLO_WINDOWS7_PORT
       if (penRepeatTask) {
         task_pool.cancel(penRepeatTask);
       }
@@ -679,9 +729,16 @@ namespace platf {
       if (touch) {
         global->fnDestroySyntheticPointerDevice(touch);
       }
+#endif
     }
 
     input_raw_t *global;
+    std::unique_ptr<win_touch::touch_backend_t> touch_backend;
+    bool touch_disabled {};
+    bool auto_backend {};
+    bool touch_backend_error_logged {};
+
+#ifndef APOLLO_WINDOWS7_PORT
 
     // Device state and handles for pen and touch input must be stored in the per-client
     // input context, because each connected client may be sending their own independent
@@ -696,6 +753,7 @@ namespace platf {
     POINTER_TYPE_INFO touchInfo[10] {};
     UINT32 activeTouchSlots {};
     thread_pool_util::ThreadPool::task_id_t touchRepeatTask {};
+#endif
   };
 
   /**
@@ -707,6 +765,7 @@ namespace platf {
     return std::make_unique<client_input_raw_t>(input);
   }
 
+#ifndef APOLLO_WINDOWS7_PORT
   /**
    * @brief Compacts the touch slots into a contiguous block and updates the active count.
    * @details Since this swaps entries around, all slot pointers/references are invalid after compaction.
@@ -908,6 +967,9 @@ namespace platf {
   void touch_update(client_input_t *input, const touch_port_t &touch_port, const touch_input_t &touch) {
     auto raw = (client_input_raw_t *) input;
 
+    if (raw->touch_disabled) return;
+    if (raw->touch_backend) { raw->touch_backend->touch_update(touch_port, touch); return; }
+
     // Bail if we're not running on an OS that supports virtual touch input
     if (!raw->global->fnCreateSyntheticPointerDevice ||
         !raw->global->fnInjectSyntheticPointerInput ||
@@ -1034,6 +1096,9 @@ namespace platf {
   void pen_update(client_input_t *input, const touch_port_t &touch_port, const pen_input_t &pen) {
     auto raw = (client_input_raw_t *) input;
 
+    if (raw->touch_disabled) return;
+    if (raw->touch_backend) { raw->touch_backend->pen_update(touch_port, pen); return; }
+
     // Bail if we're not running on an OS that supports virtual pen input
     if (!raw->global->fnCreateSyntheticPointerDevice ||
         !raw->global->fnInjectSyntheticPointerInput ||
@@ -1143,6 +1208,36 @@ namespace platf {
       raw->penRepeatTask = task_pool.pushDelayed(repeat_pen, ISPI_REPEAT_INTERVAL, raw).task_id;
     }
   }
+
+#else
+  void touch_update(client_input_t *input, const touch_port_t &port, const touch_input_t &touch) {
+    auto raw = static_cast<client_input_raw_t *>(input);
+    if (raw->touch_disabled || !raw->touch_backend || raw->touch_backend->touch_update(port, touch)) return;
+    if (!raw->touch_backend_error_logged) {
+      BOOST_LOG(warning) << "Touch backend operation failed";
+      raw->touch_backend_error_logged = true;
+    }
+    if (raw->auto_backend && std::string_view(raw->touch_backend->name()) == "virtual_hid") {
+      raw->touch_backend->reset();
+      raw->touch_backend = win_touch::create_touch_backend(win_touch::touch_input_backend_e::mouse, config::input.virtual_hid_touch_device);
+      raw->touch_backend->touch_update(port, touch);
+    }
+  }
+
+  void pen_update(client_input_t *input, const touch_port_t &port, const pen_input_t &pen) {
+    auto raw = static_cast<client_input_raw_t *>(input);
+    if (raw->touch_disabled || !raw->touch_backend || raw->touch_backend->pen_update(port, pen)) return;
+    if (!raw->touch_backend_error_logged) {
+      BOOST_LOG(warning) << "Pen backend operation failed";
+      raw->touch_backend_error_logged = true;
+    }
+    if (raw->auto_backend && std::string_view(raw->touch_backend->name()) == "virtual_hid") {
+      raw->touch_backend->reset();
+      raw->touch_backend = win_touch::create_touch_backend(win_touch::touch_input_backend_e::mouse, config::input.virtual_hid_touch_device);
+      raw->touch_backend->pen_update(port, pen);
+    }
+  }
+#endif
 
   void unicode(input_t &input, char *utf8, int size) {
     // We can do no worse than one UTF-16 character per byte of UTF-8

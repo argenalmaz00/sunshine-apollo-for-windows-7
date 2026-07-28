@@ -177,6 +177,18 @@ const config = ref(props.config)
               default="true"
     ></Checkbox>
 
+    <div v-if="platform === 'windows'" class="mb-3">
+      <label for="touch_input_backend" class="form-label">{{ $t('config.touch_input_backend') }}</label>
+      <select id="touch_input_backend" class="form-select" v-model="config.touch_input_backend">
+        <option value="auto">{{ $t('config.touch_input_backend_auto') }}</option>
+        <option value="synthetic_pointer">{{ $t('config.touch_input_backend_synthetic_pointer') }}</option>
+        <option value="mouse">{{ $t('config.touch_input_backend_mouse') }}</option>
+        <option value="virtual_hid">{{ $t('config.touch_input_backend_virtual_hid') }}</option>
+        <option value="disabled">{{ $t('config.touch_input_backend_disabled') }}</option>
+      </select>
+      <div class="form-text">{{ $t('config.touch_input_backend_desc') }}</div>
+    </div>
+
     <!-- Enable Input Only Mode -->
     <hr>
     <Checkbox class="mb-3"

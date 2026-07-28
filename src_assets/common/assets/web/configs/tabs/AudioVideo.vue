@@ -1,5 +1,5 @@
 <script setup>
-import {ref, computed, inject} from 'vue'
+import {ref, inject} from 'vue'
 import {$tp} from '../../platform-i18n'
 import PlatformLayout from '../../PlatformLayout.vue'
 import AdapterNameSelector from './audiovideo/AdapterNameSelector.vue'
@@ -17,15 +17,6 @@ const props = defineProps([
   'min_fps_factor',
 ])
 
-const sudovdaStatus = {
-  '1': 'Unknown',
-  '0': 'Ready',
-  '-1': 'Uninitialized',
-  '-2': 'Version Incompatible',
-  '-3': 'Watchdog Failed'
-}
-
-const currentDriverStatus = computed(() => sudovdaStatus[props.vdisplay])
 
 const config = ref(props.config)
 
@@ -142,39 +133,6 @@ const validateFallbackMode = (event) => {
       />
       <div class="form-text">{{ $t('config.fallback_mode_desc') }}</div>
     </div>
-
-    <!-- Headless Mode -->
-    <Checkbox class="mb-3"
-              id="headless_mode"
-              locale-prefix="config"
-              v-model="config.headless_mode"
-              default="false"
-              v-if="platform === 'windows'"
-    ></Checkbox>
-
-    <!-- Double Refreshrate -->
-    <Checkbox class="mb-3"
-              id="double_refreshrate"
-              locale-prefix="config"
-              v-model="config.double_refreshrate"
-              default="false"
-              v-if="platform === 'windows'"
-    ></Checkbox>
-
-    <!-- Isolated Virtual Display -->
-    <Checkbox class="mb-3"
-              id="isolated_virtual_display_option"
-              locale-prefix="config"
-              v-model="config.isolated_virtual_display_option"
-              default="false"
-              v-if="platform === 'windows'"
-    ></Checkbox>
-
-    <!-- SudoVDA Driver Status -->
-    <div class="alert" :class="[vdisplay ? 'alert-warning' : 'alert-success']" v-if="platform === 'windows'">
-      <i class="fa-solid fa-xl fa-circle-info"></i> SudoVDA Driver status: {{currentDriverStatus}}
-    </div>
-    <div class="form-text" v-if="platform === 'windows' && vdisplay">Please ensure SudoVDA driver is installed to the latest version and enabled properly.</div>
 
   </div>
 </template>

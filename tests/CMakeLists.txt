@@ -55,12 +55,40 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
 set(SUNSHINE_SOURCES
         ${SUNSHINE_TARGET_FILES})
 
+# The Wine/MinGW Windows 7 profile uses relative source paths to avoid cmd.exe
+# treating POSIX single quotes as part of filenames. Test targets are created in
+# this subdirectory, so resolve those paths against the project root again.
+if(APOLLO_WINDOWS7_PORT)
+    set(_apollo_test_sources)
+    foreach(_apollo_test_source IN LISTS SUNSHINE_SOURCES)
+        if(NOT IS_ABSOLUTE "${_apollo_test_source}")
+            set(_apollo_test_source "${CMAKE_SOURCE_DIR}/${_apollo_test_source}")
+        endif()
+        list(APPEND _apollo_test_sources "${_apollo_test_source}")
+    endforeach()
+    set(SUNSHINE_SOURCES "${_apollo_test_sources}")
+endif()
+
 # remove main.cpp from the list of sources
 list(REMOVE_ITEM SUNSHINE_SOURCES ${CMAKE_SOURCE_DIR}/src/main.cpp)
 
 add_executable(${PROJECT_NAME}
         ${TEST_SOURCES}
         ${SUNSHINE_SOURCES})
+
+if(WIN32)
+    add_executable(test_windows_touch_backend
+            "${CMAKE_SOURCE_DIR}/tests/unit/test_windows_touch_backend.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_backend.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_mouse.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid.cpp")
+    set_target_properties(test_windows_touch_backend PROPERTIES CXX_STANDARD 23)
+    target_include_directories(test_windows_touch_backend PRIVATE "${CMAKE_SOURCE_DIR}")
+    target_compile_definitions(test_windows_touch_backend PRIVATE ${SUNSHINE_DEFINITIONS} ${TEST_DEFINITIONS} APOLLO_TOUCH_STANDALONE_TEST=1)
+    target_compile_options(test_windows_touch_backend PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+    target_link_libraries(test_windows_touch_backend PRIVATE gtest_main Boost::log user32)
+    add_test(NAME windows_touch_backend COMMAND test_windows_touch_backend)
+endif()
 
 # Copy files needed for config consistency tests to build directory
 # This ensures both CLI and CLion can access the same files relative to the test executable

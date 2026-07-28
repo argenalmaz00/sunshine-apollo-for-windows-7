@@ -9,6 +9,8 @@
 
 # ignore repo directories and files
 docker/
+!docker/windows7/
+!docker/windows7/**
 gh-pages-template/
 scripts/
 tools/

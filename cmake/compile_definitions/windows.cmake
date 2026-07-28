@@ -6,6 +6,12 @@ enable_language(RC)
 set(CMAKE_RC_COMPILER windres)
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
 
+if(APOLLO_WINDOWS7_PORT)
+    add_compile_definitions(APOLLO_WINDOWS7_PORT=1 WINVER=0x0601 _WIN32_WINNT=0x0601 NTDDI_VERSION=0x06010000)
+else()
+    add_compile_definitions(WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+endif()
+
 # gcc complains about misleading indentation in some mingw includes
 list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-misleading-indentation)
 
@@ -57,20 +63,56 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_vram.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_ram.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/audio.cpp"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
-        "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/utils.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/utils.cpp"
-        "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda-ioctl.h"
-        "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda.h"
         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/src/ViGEmClient.cpp"
         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/Client.h"
         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/Common.h"
         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/Util.h"
         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/km/BusShared.h"
         ${NVPREFS_FILES})
+
+list(APPEND PLATFORM_TARGET_FILES
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_backend.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_backend.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_mouse.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_mouse.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid_protocol.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid.cpp")
+
+if(APOLLO_WINDOWS7_PORT)
+    list(APPEND PLATFORM_TARGET_FILES
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/win7_compat.h"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/win7_compat.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_gdi.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display_win7_stub.cpp")
+else()
+    list(APPEND PLATFORM_TARGET_FILES
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
+            "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda-ioctl.h"
+            "${CMAKE_SOURCE_DIR}/third-party/sudovda/sudovda.h")
+endif()
+
+# Wine invokes the native Windows Ninja through cmd.exe. CMake otherwise emits
+# POSIX single quotes around absolute Z:/ paths; cmd.exe treats those quotes as
+# literal filename characters and GCC silently creates empty COFF objects.
+if(APOLLO_WINDOWS7_PORT)
+    set(_apollo_win7_relative_sources)
+    foreach(_apollo_source IN LISTS PLATFORM_TARGET_FILES)
+        if(IS_ABSOLUTE "${_apollo_source}")
+            file(RELATIVE_PATH _apollo_source "${CMAKE_SOURCE_DIR}" "${_apollo_source}")
+        endif()
+        list(APPEND _apollo_win7_relative_sources "${_apollo_source}")
+    endforeach()
+    set(PLATFORM_TARGET_FILES "${_apollo_win7_relative_sources}")
+    unset(_apollo_win7_relative_sources)
+    unset(_apollo_source)
+endif()
 
 set(OPENSSL_LIBRARIES
         libssl.a
@@ -92,13 +134,19 @@ list(PREPEND PLATFORM_LIBRARIES
         ntdll
         setupapi
         shlwapi
-        synchronization.lib
         userenv
         ws2_32
         wsock32
 )
 
+if(NOT APOLLO_WINDOWS7_PORT)
+    list(APPEND PLATFORM_LIBRARIES synchronization.lib)
+endif()
+
 if(SUNSHINE_ENABLE_TRAY)
     list(APPEND PLATFORM_TARGET_FILES
             "${CMAKE_SOURCE_DIR}/third-party/tray/src/tray_windows.c")
+else()
+    # Keep system_tray.cpp and the platform source list in agreement.
+    set(SUNSHINE_TRAY 0)
 endif()

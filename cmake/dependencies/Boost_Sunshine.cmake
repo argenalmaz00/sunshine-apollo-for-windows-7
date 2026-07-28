@@ -84,7 +84,42 @@ if(NOT Boost_FOUND)
     FetchContent_MakeAvailable(Boost)
     set(FETCH_CONTENT_BOOST_USED TRUE)
 
+    if(APOLLO_WINDOWS7_PORT AND MINGW)
+        # Boost.Atomic 1.89 publishes a Windows 10 target to every consumer when
+        # built with MinGW. Besides exposing WaitOnAddress, that changes the
+        # inline namespace used by Boost.Log (nt62 instead of the Win7 nt6 ABI).
+        # Keep the whole dependency graph on one runtime-compatible ABI.
+        if(TARGET boost_atomic)
+            get_target_property(_boost_atomic_interface_defs boost_atomic INTERFACE_COMPILE_DEFINITIONS)
+            if(_boost_atomic_interface_defs)
+                list(FILTER _boost_atomic_interface_defs EXCLUDE REGEX "^_WIN32_WINNT=")
+            endif()
+            list(APPEND _boost_atomic_interface_defs "_WIN32_WINNT=0x0601" "BOOST_ATOMIC_DETAIL_WAIT_BACKEND=generic" "BOOST_ATOMIC_DETAIL_WAIT_BACKEND_GENERIC=1")
+            get_target_property(_boost_atomic_interface_links boost_atomic INTERFACE_LINK_LIBRARIES)
+            if(_boost_atomic_interface_links)
+                list(FILTER _boost_atomic_interface_links EXCLUDE REGEX "(^|::)synchronization(\\.lib)?$")
+            endif()
+            set_target_properties(boost_atomic PROPERTIES
+                    INTERFACE_COMPILE_DEFINITIONS "${_boost_atomic_interface_defs}"
+                    INTERFACE_LINK_LIBRARIES "${_boost_atomic_interface_links}")
+            target_compile_options(boost_atomic PRIVATE
+                    -U_WIN32_WINNT -D_WIN32_WINNT=0x0601
+                    -UWINVER -DWINVER=0x0601)
+        endif()
+        if(TARGET boost_filesystem)
+            target_compile_options(boost_filesystem PRIVATE
+                    -U_WIN32_WINNT -D_WIN32_WINNT=0x0601
+                    -UWINVER -DWINVER=0x0601)
+        endif()
+    endif()
+
     set(Boost_FOUND TRUE)  # cmake-lint: disable=C0103
+    # libdisplaydevice expects Boost::headers, which Boost 1.89 selective FetchContent omits.
+    if(NOT TARGET Boost::headers)
+        add_library(Boost::headers INTERFACE IMPORTED GLOBAL)
+        set_target_properties(Boost::headers PROPERTIES
+                INTERFACE_INCLUDE_DIRECTORIES "${Boost_SOURCE_DIR}/libs/headers/include")
+    endif()
     set(Boost_INCLUDE_DIRS  # cmake-lint: disable=C0103
             "$<BUILD_INTERFACE:${Boost_SOURCE_DIR}/libs/headers/include>")
 

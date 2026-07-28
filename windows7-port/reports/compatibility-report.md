@@ -1,0 +1,67 @@
+# Apollo Windows 7 x64 compatibility report
+
+Unofficial port of the official `https://github.com/ClassicOldSong/Apollo.git`, based on commit `adc5c5a0bd80831ce495434bb16aee2cd4175fb8` (`master`, 2026-05-21T18:31:13+08:00, `v0.4.8-24-gadc5c5a0`). This is not official Apollo Windows 7 support.
+
+## Architecture
+
+The Win7 profile keeps networking, HTTPS/OpenSSL, Web UI, pairing, process launch, WASAPI, input, and encoders in the build. Touch and pen use a per-client backend factory: modern Synthetic Pointer when available, otherwise a compatible Virtual HID userspace adapter or single-contact SendInput mouse emulation. WGC and WindowsApp are removed only from the Win7 compilation profile. Because Desktop Duplication starts at Windows 8, Win7 capture uses a clearly logged GDI BitBlt system-memory backend. It discovers and opens physical displays directly through `EnumDisplayDevicesW`, `EnumDisplaySettingsExW`, and `CreateDCW`, without requiring a DXGI output. SudoVDA is not repackaged because its INF declares UMDF 2.25 and IddCx0102.
+
+## Dependency assessment
+
+| Dependency | Source version | Win7 assessment | Action / risk |
+| - | - | - | - |
+| Boost | 1.89.0 | Must pass PE audit | MINGW64/MSVCRT package; no silent downgrade |
+| OpenSSL | MSYS2 package recorded in build-info | Must pass PE audit | HTTPS and certificate validation retained |
+| FFmpeg/x264/x265/SVT-AV1 | Apollo build-deps commit `a9a7f8…` | Static archive provenance must pass final import audit | No prebuilt Apollo executable used; AV1 disabled by capability on Win7 |
+| libcurl (WinSSL build) | MSYS2 package recorded in build-info | Must pass PE audit | HTTPS retained |
+| miniupnpc | MSYS2 package recorded in build-info | Expected compatible; audit required | No downgrade |
+| ViGEmClient | `8d71f674…` | Client compiles; bus driver compatibility unverified | Apollo runs without gamepad; no unverified driver binary is bundled |
+| SudoVDA | packaged INF 1.10.9.289 | Incompatible: IddCx/UMDF 2.25 | Excluded from Win7 release |
+| Web UI | Vue 3.5.22, Vite 6.3.6 | Browser-dependent | Built from lockfile in Docker |
+
+## Weighted functionality
+
+The previous build was tested on real Windows 7 SP1 x64: startup, Web UI, client acceptance and application listing worked, while capture and configured commands failed. The rebuilt release addresses the exact logged failures, but those paths require another real-Win7 run. No percentage is reported before capture/latency/FPS benchmarks; assigning a numeric value now would violate the measurable-evidence requirement.
+
+| Подсистема | Вес | Сохранено | Вклад |
+| - | -: | -: | -: |
+| Сетевой стриминг | 20% | Control plane/client acceptance confirmed; media stream requires retest | Не измерено |
+| Захват изображения | 20% | Direct physical-display GDI fallback rebuilt; requires retest | Не измерено |
+| Аппаратное кодирование | 15% | Требуется GPU/driver test | Не измерено |
+| Аудио | 10% | Требуется Win7 WASAPI test | Не измерено |
+| Управление | 10% | Keyboard/mouse retained; touch/pen mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
+| Web UI и pairing | 10% | Web UI and client acceptance confirmed on real Win7 | Не измерено |
+| Запуск приложений | 5% | Application list confirmed; command launch fallback rebuilt and requires retest | Не измерено |
+| Виртуальный дисплей | 5% | 0% | 0% |
+| Дополнительные функции | 5% | Требуется тестирование | Не измерено |
+
+Общая сохранённая функциональность: **не измерено — требуется тестирование**.
+Основной Moonlight-стриминг: **не измерено**.
+Дополнительные функции Apollo: **не измерено**.
+Полная совместимость с оригинальной версией: **нет; численная оценка не измерена**.
+
+## Touch backend assessment
+
+- `synthetic_pointer`: original Apollo behavior retained on supported Windows and APIs are resolved dynamically from user32.
+- `mouse`: Windows 7-compatible `SendInput` path, one active contact, virtual-desktop coordinate normalization, pen hover movement, and guaranteed left-button release on reset/disconnect. Native multitouch, pressure, contact geometry and pen tilt are not representable.
+- `virtual_hid`: userspace versioned adapter only. The Apollo repository contains no compatible virtual HID touchscreen driver, device GUID or established IOCTL/report protocol. A separately installed signed driver implementing the documented protocol is required.
+- `auto`: capability/device based selection; failure is non-fatal and falls back to mouse.
+
+No percentage is assigned to touch fidelity or latency without measurements on a clean Windows 7 system.
+
+
+## Real Windows 7 findings and current disposition
+
+- `GetHostNameW` and `GetDpiForSystem` loader failures are absent from rebuilt PE imports.
+- Web UI, HTTPS startup, client acceptance and application listing were observed on real Windows 7.
+- The display failure originated in `QueryDisplayConfig`/DXGI discovery, followed by rejection of the YUV444 `SV_ViewportArrayIndex` shader. Both paths are avoided in the Win7 profile.
+- GDI capture, encoder startup, and configured command launch compile and pass PE audit but remain `NOT TESTED` for this rebuilt binary on real Windows 7.
+- Missing ViGEmBus is now non-fatal and disables only virtual gamepad support.
+
+## Final Win7 build policy (2026-07-28)
+
+The Win7 target no longer compiles the SudoVDA implementation or any virtual-audio driver. Link compatibility is preserved with a small virtual-display stub that only returns unavailable; no driver protocol or WDK headers are used by that object. Audio uses standard Windows 7 WASAPI loopback from an active playback endpoint.
+
+HDR is forced off at RTSP negotiation, encoder capability reporting, and probing. GDI capture now reuses capture resources, limits pacing to one frame interval instead of accepting the former 200 ms stall, draws one cursor explicitly, and avoids the Win7 Mouse Keys workaround associated with host cursor flashing. Software H.264 uses a bounded CPU-based thread/slice count. These are code-path improvements, not a measured performance claim; FPS and cursor stability remain subject to testing on the user’s Windows 7 host.
+
+The Web UI contains PIN pairing but no OTP controls, no online release/version check, no virtual-display or HDR controls, and defaults to the dark theme. Backend pairing behavior was intentionally left unchanged.

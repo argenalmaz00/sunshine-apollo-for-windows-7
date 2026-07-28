@@ -12,7 +12,9 @@
 #include <dxgi.h>
 #include <dxgi1_6.h>
 #include <Unknwn.h>
+#ifndef APOLLO_WINDOWS7_PORT
 #include <winrt/windows.graphics.capture.h>
+#endif
 
 // local includes
 #include "src/platform/common.h"
@@ -163,6 +165,7 @@ namespace platf::dxgi {
     factory1_t factory;
     adapter_t adapter;
     output_t output;
+    std::wstring output_device_name;
     device_t device;
     device_ctx_t device_ctx;
     DXGI_RATIONAL display_refresh_rate;
@@ -337,6 +340,7 @@ namespace platf::dxgi {
     std::variant<std::monostate, texture2d_t, std::shared_ptr<platf::img_t>> last_frame_variant;
   };
 
+#ifndef APOLLO_WINDOWS7_PORT
   /**
    * Display duplicator that uses the Windows.Graphics.Capture API.
    */
@@ -383,5 +387,25 @@ namespace platf::dxgi {
     int init(const ::video::config_t &config, const std::string &display_name);
     capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) override;
     capture_e release_snapshot() override;
+  };
+#endif
+
+  class display_gdi_ram_t: public display_ram_t {
+  public:
+    ~display_gdi_ram_t() override;
+    int init(const ::video::config_t &config, const std::string &display_name);
+    bool is_hdr() override;
+    bool get_hdr_metadata(SS_HDR_METADATA &metadata) override;
+    capture_e snapshot(const pull_free_image_cb_t &, std::shared_ptr<platf::img_t> &, std::chrono::milliseconds, bool) override;
+    capture_e release_snapshot() override;
+    bool first_frame_logged {};
+    LONG capture_origin_x {};
+    LONG capture_origin_y {};
+    std::chrono::steady_clock::time_point last_mode_check {};
+    HDC screen_dc {};
+    HDC memory_dc {};
+    HBITMAP capture_bitmap {};
+    HGDIOBJ previous_bitmap {};
+    void *capture_bits {};
   };
 }  // namespace platf::dxgi

@@ -636,9 +636,9 @@ namespace nvhttp {
       named_cert_p->allow_client_commands = true;
       named_cert_p->always_use_virtual_display = false;
 
-      auto it = map_id_sess.find(client.uniqueID);
-      map_id_sess.erase(it);
-
+      // Keep sess alive until the common cleanup below. Erasing it here and then
+      // calling remove_session(sess) is a use-after-free that can crash immediately
+      // after a successful PIN exchange.
       add_authorized_client(named_cert_p);
     } else {
       tree.put("root.paired", 0);

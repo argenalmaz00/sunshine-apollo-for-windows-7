@@ -39,8 +39,10 @@
 // clang-format on
 
 // Boost overrides NTDDI_VERSION, so we re-override it here
+#ifndef APOLLO_WINDOWS7_PORT
 #undef NTDDI_VERSION
 #define NTDDI_VERSION NTDDI_WIN10
+#endif
 #include <Shlwapi.h>
 
 // local includes
@@ -492,6 +494,7 @@ namespace platf {
   }
 
   void free_proc_thread_attr_list(LPPROC_THREAD_ATTRIBUTE_LIST list) {
+    if (!list) return;
     DeleteProcThreadAttributeList(list);
     HeapFree(GetProcessHeap(), 0, list);
   }
@@ -581,6 +584,18 @@ namespace platf {
     // Initialize a zeroed-out STARTUPINFOEXW structure and set its size
     STARTUPINFOEXW startup_info = {};
     startup_info.StartupInfo.cb = sizeof(startup_info);
+
+#ifdef APOLLO_WINDOWS7_PORT
+    startup_info.StartupInfo.cb = sizeof(STARTUPINFOW);
+    if (file) {
+      const HANDLE log_file_handle = (HANDLE) _get_osfhandle(_fileno(file));
+      startup_info.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+      startup_info.StartupInfo.hStdInput = nullptr;
+      startup_info.StartupInfo.hStdOutput = log_file_handle;
+      startup_info.StartupInfo.hStdError = log_file_handle;
+    }
+    return startup_info;
+#endif
 
     // Allocate a process attribute list with space for 2 elements
     startup_info.lpAttributeList = allocate_proc_thread_attr_list(2);
@@ -956,7 +971,7 @@ namespace platf {
     std::wstring start_dir = from_utf8(working_dir.string());
     HANDLE job = group ? group->native_handle() : nullptr;
     STARTUPINFOEXW startup_info = create_startup_info(file, job ? &job : nullptr, ec);
-    PROCESS_INFORMATION process_info;
+    PROCESS_INFORMATION process_info {};
 
     // Clone the environment to create a local copy. Boost.Process (bp) shares the environment with all spawned processes.
     // Since we're going to modify the 'env' variable by merging user-specific environment variables into it,
@@ -973,7 +988,12 @@ namespace platf {
       free_proc_thread_attr_list(list);
     });
 
-    DWORD creation_flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB;
+    DWORD creation_flags = CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB;
+#ifndef APOLLO_WINDOWS7_PORT
+    creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
+#else
+    if (job) creation_flags |= CREATE_SUSPENDED;
+#endif
 
     // Create a new console for interactive processes and use no console for non-interactive processes
     creation_flags |= interactive ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW;
@@ -1055,6 +1075,15 @@ namespace platf {
       std::wstring wcmd = resolve_command_string(cmd, start_dir, nullptr, creation_flags);
       ret = CreateProcessW(nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
     }
+
+#ifdef APOLLO_WINDOWS7_PORT
+    if (ret && job) {
+      if (!AssignProcessToJobObject(job, process_info.hProcess)) {
+        BOOST_LOG(warning) << "Win7 fallback could not attach child process to the job object [" << GetLastError() << "]; continuing without grouped termination.";
+      }
+      ResumeThread(process_info.hThread);
+    }
+#endif
 
     // Use the results of the launch to create a bp::child object
     return create_boost_child_from_results(ret, cmd, ec, process_info);
@@ -1191,7 +1220,10 @@ namespace platf {
       }
     }
 
-    // If there is no mouse connected, enable Mouse Keys to force the cursor to appear
+    // Mouse Keys can make the host cursor flash on Windows 7 when Apollo runs as
+    // a service and SM_MOUSEPRESENT is reported incorrectly. The GDI backend draws
+    // the cursor into the stream itself, so do not alter the host accessibility state.
+#ifndef APOLLO_WINDOWS7_PORT
     if (!GetSystemMetrics(SM_MOUSEPRESENT)) {
       BOOST_LOG(info) << "A mouse was not detected. Sunshine will enable Mouse Keys while streaming to force the mouse cursor to appear.";
 
@@ -1217,6 +1249,7 @@ namespace platf {
         BOOST_LOG(warning) << "Unable to get current state of Mouse Keys: "sv << winerr;
       }
     }
+#endif
   }
 
   void streaming_will_stop() {
@@ -1263,7 +1296,7 @@ namespace platf {
       return;
     }
 
-    PROCESS_INFORMATION process_info;
+    PROCESS_INFORMATION process_info {};
     if (!CreateProcessW(executable, GetCommandLineW(), nullptr, nullptr, false, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
       auto winerr = GetLastError();
       BOOST_LOG(fatal) << "Unable to restart Sunshine: "sv << winerr;
@@ -1797,12 +1830,25 @@ namespace platf {
   }
 
   std::string get_host_name() {
-    WCHAR hostname[256];
-    if (GetHostNameW(hostname, ARRAYSIZE(hostname)) == SOCKET_ERROR) {
-      BOOST_LOG(error) << "GetHostNameW() failed: "sv << WSAGetLastError();
-      return "Sunshine"s;
+    char hostname[256] {};
+    if (gethostname(hostname, sizeof(hostname)) == SOCKET_ERROR) {
+      BOOST_LOG(error) << "gethostname() failed: "sv << WSAGetLastError();
+      return "Apollo"s;
     }
-    return to_utf8(hostname);
+
+    const auto wide_size = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, hostname, -1, nullptr, 0);
+    if (wide_size <= 1) {
+      BOOST_LOG(warning) << "Failed to convert the ANSI host name to UTF-8; using a safe fallback."sv;
+      return "Apollo"s;
+    }
+
+    std::wstring wide_hostname(static_cast<std::size_t>(wide_size), L"\0"[0]);
+    if (MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, hostname, -1, wide_hostname.data(), wide_size) == 0) {
+      BOOST_LOG(warning) << "Failed to convert the ANSI host name to UTF-8; using a safe fallback."sv;
+      return "Apollo"s;
+    }
+    wide_hostname.resize(static_cast<std::size_t>(wide_size - 1));
+    return to_utf8(wide_hostname);
   }
 
   class win32_high_precision_timer: public high_precision_timer {

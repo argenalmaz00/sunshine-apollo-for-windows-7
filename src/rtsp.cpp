@@ -1019,7 +1019,15 @@ namespace rtsp_stream {
       config.monitor.numRefFrames = util::from_view(args.at("x-nv-video[0].maxNumReferenceFrames"sv));
       config.monitor.encoderCscMode = util::from_view(args.at("x-nv-video[0].encoderCscMode"sv));
       config.monitor.videoFormat = util::from_view(args.at("x-nv-vqos[0].bitStreamFormat"sv));
+#ifdef APOLLO_WINDOWS7_PORT
+      const auto requested_dynamic_range = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
+      config.monitor.dynamicRange = 0;
+      if (requested_dynamic_range) {
+        BOOST_LOG(warning) << "HDR was requested by the client but is disabled in the Windows 7 build; forcing SDR.";
+      }
+#else
       config.monitor.dynamicRange = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
+#endif
       config.monitor.chromaSamplingType = util::from_view(args.at("x-ss-video[0].chromaSamplingType"sv));
       config.monitor.enableIntraRefresh = util::from_view(args.at("x-ss-video[0].intraRefresh"sv));
 

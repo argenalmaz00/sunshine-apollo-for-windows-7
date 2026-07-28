@@ -1,0 +1,71 @@
+# Test results
+
+The user tested the previous build on a real Windows 7 SP1 x64 system. Docker/Wine results are build validation only and are never reported as Windows 7 PASS. Capture and command-launch fixes made after that test require another real-Win7 run.
+
+| Test | Status | Evidence / limitation |
+| - | - | - |
+| Web UI build | PASS | Vite 6.3.6 production build completed in Docker |
+| Native Win7-target compilation/link | PASS | MinGW-w64 via Wine in Docker; `sunshine.exe` linked successfully |
+| PE import audit | PASS | 6 release PE files; 0 unsupported findings; normal and delay-load tables checked; delay descriptors: 0; no GetHostNameW, SetDefaultDllDirectories, modern touch APIs, WaitOnAddress or API-set imports |
+| Launch as application | PASS | User-provided real Win7 log shows Apollo started and served the Web UI without a missing-entry-point loader failure |
+| Launch as service | NOT TESTED | Requires clean Win7 SP1 x64 VM |
+| Web UI / HTTPS | PASS | User reports that the site works on real Win7; log shows the HTTPS control plane started |
+| Client connection / pairing | PASS | User reports that Apollo accepts clients on real Win7 |
+| Application list | PASS | User reports that the game/application list is available on real Win7 |
+| Application launch / command scripts | NOT TESTED | Previous build did not execute the configured script. Win7 process creation now avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST`; the rebuilt binary needs a real-Win7 retest |
+| Keyboard / mouse | PARTIAL | Mouse touch state/normalization/reset unit tests pass under Wine; real interactive Win7 input remains NOT TESTED |
+| Virtual gamepad | NOT SUPPORTED ON TEST SYSTEM | ViGEmBus is not installed. Apollo now logs one non-fatal warning and leaves keyboard/mouse available |
+| System audio / stereo / A/V sync | NOT TESTED | Requires Win7 WASAPI endpoint and stream test |
+| Physical-display discovery | NOT TESTED | Previous build failed because libdisplaydevice returned `ERROR_NOT_SUPPORTED`; rebuilt Win7 path uses `EnumDisplayDevicesW`/`EnumDisplaySettingsExW` and needs retest |
+| GDI BitBlt capture | NOT TESTED | Previous build failed before capture initialization. Rebuilt backend no longer requires DXGI output discovery and needs retest |
+| H.264 software encoding | NOT TESTED | Incompatible `SV_ViewportArrayIndex` shader is excluded in the rebuilt Win7 profile; capture/stream benchmark still required |
+| NVENC / AMF / Intel QSV / HEVC | NOT TESTED | Requires compatible physical GPU, Win7 driver and client |
+| Virtual display | NOT SUPPORTED ON WINDOWS 7 | SudoVDA uses IddCx/UMDF 2.25 |
+| HDR / AV1 | NOT SUPPORTED ON WINDOWS 7 | Win7 desktop/capture and current driver constraints |
+| Multi-monitor / lock / reconnect / resolution changes | NOT TESTED | Requires clean Win7 VM or hardware |
+
+## Automated touch tests
+
+`ctest --test-dir build-win7-tests/tests -R windows_touch_backend --output-on-failure`: **PASS**, 1/1 CTest target. The target contains six GoogleTest cases covering all parser values and unknown input, virtual desktop normalization (including negative origin), down/move/up/cancel/reset, second-contact suppression, pen hover, disabled backend, unavailable explicit HID, and automatic HID-to-mouse selection.
+
+The repository-wide `test_sunshine` target is currently **FAIL (pre-existing upstream test/source mismatch)**: `tests/unit/test_http_pairing.cpp` calls a four-argument `clientpairingsecret`, while `src/nvhttp.h` declares three arguments. This is unrelated to the touch changes and is reported rather than hidden.
+
+
+## Real Windows 7 failure evidence addressed in the rebuilt release
+
+The previous real-Win7 log showed repeated `QueryDisplayConfig` / `ERROR_NOT_SUPPORTED` failures, an empty display list, repeated incompatible SudoVDA probes, HLSL rejection of `SV_ViewportArrayIndex`, and the resulting platform/output-device failures. The configured command also did not execute, and missing ViGEmBus was reported as fatal.
+
+The rebuilt release bypasses libdisplaydevice display management on Win7, enumerates a physical monitor through Win7 APIs, initializes GDI capture without DXGI Desktop Duplication, excludes only the incompatible YUV444 viewport shader, disables SudoVDA probing, uses a legacy Win7 process-creation/job-assignment path, and treats missing ViGEmBus as a non-fatal loss of gamepad input. These changes compile and pass the PE audit, but capture, encoding and scripts are not marked PASS until the rebuilt binary is run again on real Win7.
+
+
+## Pairing crash regression (2026-07-28)
+
+A real Windows 7 run exposed a post-PIN crash. The successful `clientpairingsecret` path erased its `pair_session_t` from `map_id_sess` and then passed the dangling reference to `remove_session`, causing a use-after-free/double erase. Session cleanup now happens exactly once after authorization. The previously stale pairing test was updated to the current three-argument API and isolated with `FRESH_STATE`.
+
+`test_sunshine.exe --gtest_filter="*Pairing*"`: **PASS**, 9/9 tests under Wine. This covers successful pairing, invalid PIN-derived exchange, invalid challenge/signature, empty values and out-of-order calls. Real Windows 7 confirmation is still required.
+
+
+## Real Win7 RTSP / first-frame test (2026-07-28)
+
+The user-provided real-Win7 log confirms successful pairing, application enumeration/launch request, RTSP session creation, `CLIENT CONNECTED`, physical `DISPLAY1` discovery, GDI selection, and libx264 H.264 initialization. Audio continued non-fatally without a default endpoint. The process then crashed before any captured-frame message. Code audit found `display_base_t::capture()` unconditionally dereferenced the DXGI factory although the GDI backend intentionally bypassed DXGI initialization. The rebuilt GDI backend initializes a factory when available and the capture loop safely tolerates its absence. A first-frame marker was added. Real Win7 retest remains required; success is indicated by `Windows 7 GDI captured first frame`.
+
+The Win7 profile now probes only the software encoder because the GDI system-memory backend cannot feed Apollo hardware encoder paths. This removes repeated NVENC/QSV/AMF failures and the approximately five-second pre-RTSP delay seen in the log.
+
+## 2026-07-28 maintenance build
+
+- Docker/MinGW Win7 target build with system tray enabled: **PASS**.
+- PE import audit: **PASS** (6 PE files, 0 unsupported imports).
+- Touch backend CTest under Wine: **PASS** (1/1).
+- Pairing tests under Wine: **PASS** (9/9).
+- GDI cursor overlay, Explorer tray icon, display reconnect, and WASAPI endpoint fallback on a real Windows 7 host: **NOT TESTED** for this new build; the preceding GDI streaming build was reported stable by the user.
+
+## Cursor/performance/UI rebuild (2026-07-28)
+
+- Production Web UI build: **PASS** (143 modules).
+- Full Docker MinGW-w64 compile and link: **PASS**.
+- Recursive PE audit after packaging: **PASS**; no forbidden Win8/10 touch, DPI, resolver, synchronization, API-set, UCRT, or debug-runtime import.
+- Win7 target object selection: **PASS**; `virtual_display_win7_stub.cpp` is present and real `virtual_display.cpp` is absent.
+- Packaged virtual driver files (`.sys`, `.cat`, `.inf`, `.cer`): **none**.
+- Cursor stability and throughput on real Windows 7 hardware: **NOT TESTED** for this exact binary; the code removes the identified duplicate-cursor and 200 ms pacing paths, but measured FPS must come from a host retest.
+- HDR: **NOT SUPPORTED ON WINDOWS 7** and deliberately forced to SDR.
+- Physical-endpoint WASAPI audio: **NOT TESTED** for this exact binary.

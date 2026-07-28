@@ -232,7 +232,7 @@ namespace platf::dxgi {
       // This will return false if the HDR state changes or for any number of other
       // display or GPU changes. We should reinit to examine the updated state of
       // the display subsystem. It is recommended to call this once per frame.
-      if (!factory->IsCurrent()) {
+      if (factory && !factory->IsCurrent()) {
         return platf::capture_e::reinit;
       }
 
@@ -492,8 +492,15 @@ namespace platf::dxgi {
             continue;
           }
 
-          if (desc.AttachedToDesktop && test_dxgi_duplication(adapter_tmp, output_tmp, false)) {
+          if (desc.AttachedToDesktop
+#ifdef APOLLO_WINDOWS7_PORT
+
+#else
+              && test_dxgi_duplication(adapter_tmp, output_tmp, false)
+#endif
+          ) {
             output = std::move(output_tmp);
+            output_device_name = desc.DeviceName;
 
             offset_x = desc.DesktopCoordinates.left;
             offset_y = desc.DesktopCoordinates.top;
@@ -1010,6 +1017,7 @@ namespace platf {
       }
     }
 
+#ifndef APOLLO_WINDOWS7_PORT
     if (config::video.capture == "wgc" || config::video.capture.empty()) {
       if (hwdevice_type == mem_type_e::dxgi) {
         auto disp = std::make_shared<dxgi::display_wgc_vram_t>();
@@ -1026,12 +1034,32 @@ namespace platf {
       }
     }
 
+#endif
+#ifdef APOLLO_WINDOWS7_PORT
+    if ((config::video.capture.empty() || config::video.capture == "gdi") && hwdevice_type == mem_type_e::system) {
+      auto disp = std::make_shared<dxgi::display_gdi_ram_t>();
+      if (!disp->init(config, display_name)) return disp;
+    }
+#endif
+
     // ddx and wgc failed
     return nullptr;
   }
 
   std::vector<std::string> display_names(mem_type_e) {
     std::vector<std::string> display_names;
+
+#ifdef APOLLO_WINDOWS7_PORT
+    for (DWORD index = 0;; ++index) {
+      DISPLAY_DEVICEW device {};
+      device.cb = sizeof(device);
+      if (!EnumDisplayDevicesW(nullptr, index, &device, 0)) break;
+      if (device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) {
+        display_names.emplace_back(to_utf8(device.DeviceName));
+      }
+    }
+    return display_names;
+#endif
 
     HRESULT status;
 
@@ -1087,7 +1115,13 @@ namespace platf {
           << std::endl;
 
         // Don't include the display in the list if we can't actually capture it
-        if (desc.AttachedToDesktop && dxgi::test_dxgi_duplication(adapter, output, true)) {
+        if (desc.AttachedToDesktop
+#ifdef APOLLO_WINDOWS7_PORT
+
+#else
+            && dxgi::test_dxgi_duplication(adapter, output, true)
+#endif
+        ) {
           display_names.emplace_back(std::move(device_name));
         }
       }

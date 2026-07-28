@@ -1639,6 +1639,7 @@ namespace platf::dxgi {
     return 0;
   }
 
+#ifndef APOLLO_WINDOWS7_PORT
   /**
    * Get the next frame from the Windows.Graphics.Capture API and copy it into a new snapshot texture.
    * @param pull_free_image_cb call this to get a new free image from the video subsystem.
@@ -1710,6 +1711,7 @@ namespace platf::dxgi {
 
     return 0;
   }
+#endif
 
   std::shared_ptr<platf::img_t> display_vram_t::alloc_img() {
     auto img = std::make_shared<img_d3d_t>();
@@ -1966,7 +1968,11 @@ namespace platf::dxgi {
     compile_pixel_shader_helper(convert_yuv444_packed_y410_ps);
     compile_pixel_shader_helper(convert_yuv444_packed_y410_ps_linear);
     compile_pixel_shader_helper(convert_yuv444_packed_y410_ps_perceptual_quantizer);
+#ifndef APOLLO_WINDOWS7_PORT
     compile_vertex_shader_helper(convert_yuv444_planar_vs);
+#else
+    BOOST_LOG(warning) << "Disabling YUV444 planar viewport shader on Windows 7; H.264 SDR shaders remain enabled."sv;
+#endif
     compile_pixel_shader_helper(cursor_ps);
     compile_pixel_shader_helper(cursor_ps_normalize_white);
     compile_vertex_shader_helper(cursor_vs);

@@ -687,6 +687,31 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+
+### touch_input_backend
+
+<table>
+    <tr><td>Description</td><td colspan="2">Selects how remote touch and pen events are injected into Windows. Values are <code>auto</code>, <code>synthetic_pointer</code>, <code>mouse</code>, <code>virtual_hid</code>, and <code>disabled</code>. Mouse emulation supports one contact and works on Windows 7. Virtual HID requires a compatible signed virtual touchscreen driver.</td></tr>
+    <tr><td>Default</td><td colspan="2">@code{}
+            auto
+            @endcode</td></tr>
+    <tr><td>Example</td><td colspan="2">@code{}
+            touch_input_backend = mouse
+            @endcode</td></tr>
+</table>
+
+### virtual_hid_touch_device
+
+<table>
+    <tr><td>Description</td><td colspan="2">Windows device path exposed by the separately installed virtual HID touchscreen driver. Apollo only provides the userspace adapter and does not install a driver.</td></tr>
+    <tr><td>Default</td><td colspan="2">@code{}
+            \\.\ApolloVirtualTouch
+            @endcode</td></tr>
+    <tr><td>Example</td><td colspan="2">@code{}
+            virtual_hid_touch_device = \\.\ApolloVirtualTouch
+            @endcode</td></tr>
+</table>
+
 ### keybindings
 
 <table>

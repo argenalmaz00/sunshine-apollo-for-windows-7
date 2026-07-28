@@ -4,5 +4,7 @@ set(CMAKE_FIND_LIBRARY_SUFFIXES ".dll")
 find_library(ZLIB ZLIB1)
 list(APPEND SUNSHINE_EXTERNAL_LIBRARIES
         $<TARGET_OBJECTS:sunshine_rc_object>
-        Windowsapp.lib
         Wtsapi32.lib)
+if(NOT APOLLO_WINDOWS7_PORT)
+    list(APPEND SUNSHINE_EXTERNAL_LIBRARIES Windowsapp.lib)
+endif()

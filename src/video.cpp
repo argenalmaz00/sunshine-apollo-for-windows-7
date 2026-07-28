@@ -826,11 +826,7 @@ namespace video {
       },
       {
         // SDR-specific options
-        {"profile"s, [](const config_t &cfg) {
-           if (cfg.profile == 66) return "baseline"s;
-           if (cfg.profile == 77) return "main"s;
-           return "high"s;
-         }},
+        {"profile"s, "high"s},  // config_t has no H.264 profile field in this Apollo revision
       },
       {},  // HDR-specific options
       {},  // YUV444 SDR-specific options
@@ -1691,7 +1687,14 @@ namespace video {
         // Clients will request for the fewest slices per frame to get the
         // most efficient encode, but we may want to provide more slices than
         // requested to ensure we have enough parallelism for good performance.
+#ifdef APOLLO_WINDOWS7_PORT
+        const auto logical_cpus = std::thread::hardware_concurrency();
+        const int automatic_threads = static_cast<int>(std::max(2u, std::min(8u, logical_cpus ? logical_cpus : 2u)));
+        ctx->slices = std::max(std::max(config.slicesPerFrame, config::video.min_threads), automatic_threads);
+        BOOST_LOG(info) << "Windows 7 software encoder threads/slices: " << ctx->slices;
+#else
         ctx->slices = std::max(config.slicesPerFrame, config::video.min_threads);
+#endif
       }
 
       if (encoder.flags & SINGLE_SLICE_ONLY) {
@@ -2653,51 +2656,40 @@ namespace video {
         encoder.h264[encoder_t::YUV444] = false;
       }
 
+      // HDR is unavailable in the Windows 7 desktop/capture pipeline. Do not
+      // probe it and never advertise it even if the encoder itself supports 10-bit.
+#ifdef APOLLO_WINDOWS7_PORT
+      encoder.h264[encoder_t::DYNAMIC_RANGE] = false;
+      encoder.hevc[encoder_t::DYNAMIC_RANGE] = false;
+      encoder.av1[encoder_t::DYNAMIC_RANGE] = false;
+#else
       const config_t generic_hdr_config = {1920, 1080, 60, 1000, 1, 0, 3, 1, 1, 0};
 
-      // Reset the display since we're switching from SDR to HDR
       reset_display(disp, encoder.platform_formats->dev_type, output_name, generic_hdr_config);
-      if (!disp) {
-        return false;
-      }
+      if (!disp) return false;
 
       auto test_hdr_and_yuv444 = [&](auto &flag_map, auto video_format) {
         auto config = generic_hdr_config;
         config.videoFormat = video_format;
-
-        if (!flag_map[encoder_t::PASSED]) {
-          return;
-        }
-
+        if (!flag_map[encoder_t::PASSED]) return;
         auto encoder_codec_name = encoder.codec_from_config(config).name;
-
-        // Test 4:4:4 HDR first. If 4:4:4 is supported, 4:2:0 should also be supported.
         config.chromaSamplingType = 1;
-        if ((encoder.flags & YUV444_SUPPORT) &&
-            disp->is_codec_supported(encoder_codec_name, config) &&
+        if ((encoder.flags & YUV444_SUPPORT) && disp->is_codec_supported(encoder_codec_name, config) &&
             validate_config(disp, encoder, config) >= 0) {
           flag_map[encoder_t::DYNAMIC_RANGE] = true;
           flag_map[encoder_t::YUV444] = true;
           return;
-        } else {
-          flag_map[encoder_t::YUV444] = false;
         }
-
-        // Test 4:2:0 HDR
+        flag_map[encoder_t::YUV444] = false;
         config.chromaSamplingType = 0;
-        if (disp->is_codec_supported(encoder_codec_name, config) &&
-            validate_config(disp, encoder, config) >= 0) {
-          flag_map[encoder_t::DYNAMIC_RANGE] = true;
-        } else {
-          flag_map[encoder_t::DYNAMIC_RANGE] = false;
-        }
+        flag_map[encoder_t::DYNAMIC_RANGE] = disp->is_codec_supported(encoder_codec_name, config) &&
+                                              validate_config(disp, encoder, config) >= 0;
       };
 
-      // HDR is not supported with H.264. Don't bother even trying it.
       encoder.h264[encoder_t::DYNAMIC_RANGE] = false;
-
       test_hdr_and_yuv444(encoder.hevc, 1);
       test_hdr_and_yuv444(encoder.av1, 2);
+#endif
     }
 
     encoder.h264[encoder_t::VUI_PARAMETERS] = encoder.h264[encoder_t::VUI_PARAMETERS] && !config::sunshine.flags[config::flag::FORCE_VIDEO_HEADER_REPLACE];
@@ -2721,6 +2713,10 @@ namespace video {
     }
 
     auto encoder_list = encoders;
+#ifdef APOLLO_WINDOWS7_PORT
+    // Win7 GDI produces system-memory frames; the hardware backends require the unavailable DXGI capture path.
+    encoder_list = {&software};
+#endif
 
     // If we already have a good encoder, check to see if another probe is required
     if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {

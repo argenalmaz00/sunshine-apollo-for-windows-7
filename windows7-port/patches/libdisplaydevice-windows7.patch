@@ -1,0 +1,38 @@
+diff --git a/src/windows/win_api_layer.cpp b/src/windows/win_api_layer.cpp
+index 64bb3dd..8b93fb2 100644
+--- a/src/windows/win_api_layer.cpp
++++ b/src/windows/win_api_layer.cpp
+@@ -23,6 +23,25 @@
+ 
+ namespace display_device {
+   namespace {
++    unsigned int getSystemDpiCompatible() {
++      using GetDpiForSystemFn = UINT(WINAPI *)();
++      if (const auto user32 = GetModuleHandleW(L"user32.dll")) {
++        if (const auto get_dpi_for_system = reinterpret_cast<GetDpiForSystemFn>(GetProcAddress(user32, "GetDpiForSystem"))) {
++          return get_dpi_for_system();
++        }
++      }
++
++      const auto desktop_dc = GetDC(nullptr);
++      if (!desktop_dc) {
++        DD_LOG(warning) << "Failed to acquire desktop DC for the Windows 7 DPI fallback; assuming 96 DPI.";
++        return 96;
++      }
++
++      const auto dpi = GetDeviceCaps(desktop_dc, LOGPIXELSX);
++      ReleaseDC(nullptr, desktop_dc);
++      return dpi > 0 ? static_cast<unsigned int>(dpi) : 96U;
++    }
++
+     /** @brief Dumps the result of @see queryDisplayConfig into a string */
+     std::string dumpPath(const DISPLAYCONFIG_PATH_INFO &info) {
+       std::ostringstream output;
+@@ -685,6 +704,6 @@ namespace display_device {
+     }
+ 
+     const auto width {static_cast<double>(*enum_data.m_width) / static_cast<double>(source_mode.width)};
+-    return Rational {static_cast<unsigned int>(std::round((static_cast<double>(GetDpiForSystem()) / 96. / width) * 100)), 100};
++    return Rational {static_cast<unsigned int>(std::round((static_cast<double>(getSystemDpiCompatible()) / 96. / width) * 100)), 100};
+   }
+ }  // namespace display_device

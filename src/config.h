@@ -212,6 +212,8 @@ namespace config {
 
     bool high_resolution_scrolling;
     bool native_pen_touch;
+    std::string touch_input_backend;
+    std::string virtual_hid_touch_device;
 
     bool enable_input_only_mode;
     bool forward_rumble;

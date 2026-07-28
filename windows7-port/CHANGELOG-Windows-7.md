@@ -1,0 +1,30 @@
+# Windows 7 port changes
+
+- Added isolated `APOLLO_WINDOWS7_PORT` CMake profile.
+- Added centralized Win7 API compatibility helpers.
+- Added GDI BitBlt system-memory capture fallback.
+- Removed direct WindowsApp/WGC linkage from the Win7 profile.
+- Excluded incompatible SudoVDA payload and automatic installation.
+- Added fail-closed recursive PE import/dependency audit.
+
+- Reworked Win7 physical-display discovery to avoid failing `QueryDisplayConfig` and DXGI output requirements.
+- Disabled only the incompatible YUV444 `SV_ViewportArrayIndex` shader in the Win7 profile.
+- Stopped probing the incompatible SudoVDA device on Win7.
+- Added Win7-compatible command process creation and post-create Job Object assignment.
+- Made missing ViGEmBus a non-fatal gamepad-only limitation.
+
+- Fixed a use-after-free/double erase in the successful PIN pairing path; updated pairing tests pass 9/9.
+
+- Fixed the first-frame GDI crash caused by dereferencing an uninitialized DXGI factory.
+- Added a GDI first-frame log marker and corrected array buffer deallocation.
+- Limited Win7 GDI encoder probing to libx264 software encoding to remove failed hardware probes and RTSP delay.
+
+## 2026-07-28 cursor/performance cleanup
+
+- Removed bundled virtual-audio material and excluded the real SudoVDA implementation from the Win7 target; only a dependency-free safe stub is linked.
+- Reworked GDI capture to reuse its DC and top-down DIB, fixed frame pacing that could fall to about 5 FPS, and draws one cursor overlay without CAPTUREBLT duplication.
+- Disabled the Windows 7 Mouse Keys workaround that could make the host cursor flash in service sessions.
+- Increased libx264 worker threads/slices from the previous two-thread floor to a bounded CPU-based value.
+- Hard-disabled HDR negotiation, probing, and advertised encoder capability in the Win7 profile.
+- Removed OTP, virtual-display and HDR controls from the Web UI, removed online version checks, and made dark mode the default. Pairing backend endpoints remain unchanged.
+- Documented physical-endpoint WASAPI loopback; no virtual audio driver is compiled or bundled.

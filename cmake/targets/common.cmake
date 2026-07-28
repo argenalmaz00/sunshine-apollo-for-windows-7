@@ -39,6 +39,15 @@ if(CUDA_INHERIT_COMPILE_OPTIONS)
 endif()
 
 target_compile_options(sunshine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SUNSHINE_COMPILE_OPTIONS}>;$<$<COMPILE_LANGUAGE:CUDA>:${SUNSHINE_COMPILE_OPTIONS_CUDA};-std=c++17>)  # cmake-lint: disable=C0301
+if(APOLLO_WINDOWS7_PORT)
+    # Some linked Windows targets propagate a Win10 define. Ensure the final
+    # command-line value seen by all headers is the Windows 7 target.
+    target_compile_options(sunshine PRIVATE -U_WIN32_WINNT -D_WIN32_WINNT=0x0601 -UWINVER -DWINVER=0x0601)
+endif()
+if(APOLLO_WINDOWS7_PORT)
+    # GCC can exceed the 1 GiB Docker limit optimizing this translation unit.
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/src/process.cpp" PROPERTIES COMPILE_OPTIONS "-O0")
+endif()
 
 # Homebrew build fails the vite build if we set these environment variables
 if(${SUNSHINE_BUILD_HOMEBREW})
@@ -52,6 +61,7 @@ else()
 endif()
 
 #WebUI build
+if(NOT APOLLO_WINDOWS7_PORT AND NOT APOLLO_PREBUILT_WEB_UI)
 find_program(NPM npm REQUIRED)
 
 if (NPM_OFFLINE)
@@ -67,6 +77,7 @@ add_custom_target(web-ui ALL
         COMMAND "${CMAKE_COMMAND}" -E env "SUNSHINE_BUILD_HOMEBREW=${NPM_BUILD_HOMEBREW}" "SUNSHINE_SOURCE_ASSETS_DIR=${NPM_SOURCE_ASSETS_DIR}" "SUNSHINE_ASSETS_DIR=${NPM_ASSETS_DIR}" "$<$<BOOL:${WIN32}>:cmd;/C>" "${NPM}" run build  # cmake-lint: disable=C0301
         COMMAND_EXPAND_LISTS
         VERBATIM)
+endif()
 
 # docs
 if(BUILD_DOCS)

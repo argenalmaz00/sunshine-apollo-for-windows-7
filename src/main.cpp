@@ -143,7 +143,14 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
   // Avoid searching the PATH in case a user has configured their system insecurely
   // by placing a user-writable directory in the system-wide PATH variable.
-  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  using SetDefaultDllDirectoriesFn = BOOL(WINAPI *)(DWORD);
+  const auto kernel32 = GetModuleHandleW(L"kernel32.dll");
+  const auto set_default_dll_directories = kernel32 ? reinterpret_cast<SetDefaultDllDirectoriesFn>(GetProcAddress(kernel32, "SetDefaultDllDirectories")) : nullptr;
+  if (set_default_dll_directories) {
+    set_default_dll_directories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  } else {
+    SetDllDirectoryW(L"");
+  }
 
   setlocale(LC_ALL, "C");
 #endif

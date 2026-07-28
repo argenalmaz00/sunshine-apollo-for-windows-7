@@ -28,7 +28,11 @@ DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, L
     case SERVICE_CONTROL_SESSIONCHANGE:
       // If a new session connects to the console, restart Sunshine
       // to allow it to spawn inside the new console session.
-      if (dwEventType == WTS_CONSOLE_CONNECT) {
+      if (dwEventType == WTS_CONSOLE_CONNECT ||
+          dwEventType == WTS_SESSION_LOGON ||
+          dwEventType == WTS_SESSION_UNLOCK ||
+          dwEventType == WTS_SESSION_LOGOFF ||
+          dwEventType == WTS_CONSOLE_DISCONNECT) {
         SetEvent(session_change_event);
       }
       return NO_ERROR;

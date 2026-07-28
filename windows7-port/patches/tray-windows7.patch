@@ -1,0 +1,37 @@
+diff --git a/src/tray_windows.c b/src/tray_windows.c
+index 61b7802..c26a3ce 100644
+--- a/src/tray_windows.c
++++ b/src/tray_windows.c
+@@ -231,7 +231,9 @@ int tray_init(struct tray *tray) {
+   UpdateWindow(hwnd);
+ 
+   memset(&nid, 0, sizeof(nid));
+-  nid.cbSize = sizeof(NOTIFYICONDATA);
++  // Windows 7 Explorer accepts the V3 layout. A newer SDK may make sizeof(nid)
++  // advertise a structure revision unknown to the old shell and reject NIM_ADD.
++  nid.cbSize = NOTIFYICONDATA_V3_SIZE;
+   nid.hWnd = hwnd;
+   nid.uID = 0;
+   nid.uFlags = NIF_ICON | NIF_MESSAGE;
+@@ -243,11 +245,18 @@ int tray_init(struct tray *tray) {
+ }
+ 
+ int tray_loop(int blocking) {
+-  MSG msg;
++  MSG msg = {0};
++  BOOL have_message;
+   if (blocking) {
+-    GetMessage(&msg, hwnd, 0, 0);
++    have_message = GetMessage(&msg, hwnd, 0, 0);
++    if (have_message <= 0) {
++      return have_message == 0 ? -1 : (int) GetLastError();
++    }
+   } else {
+-    PeekMessage(&msg, hwnd, 0, 0, PM_REMOVE);
++    have_message = PeekMessage(&msg, hwnd, 0, 0, PM_REMOVE);
++    if (!have_message) {
++      return 0;
++    }
+   }
+   if (msg.message == WM_QUIT) {
+     return -1;

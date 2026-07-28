@@ -574,6 +574,8 @@ namespace config {
     true,  // always send scancodes
     true,  // high resolution scrolling
     true,  // native pen/touch support
+    "auto",  // touch input backend
+    "\\\\.\\ApolloVirtualTouch",  // virtual HID touch device
     false, // enable input only mode
     true, // forward_rumble
   };
@@ -1291,6 +1293,8 @@ namespace config {
 
     bool_f(vars, "high_resolution_scrolling", input.high_resolution_scrolling);
     bool_f(vars, "native_pen_touch", input.native_pen_touch);
+    string_restricted_f(vars, "touch_input_backend"s, input.touch_input_backend, {"auto", "synthetic_pointer", "mouse", "virtual_hid", "disabled"});
+    string_f(vars, "virtual_hid_touch_device"s, input.virtual_hid_touch_device);
     bool_f(vars, "enable_input_only_mode", input.enable_input_only_mode);
 
     bool_f(vars, "system_tray", sunshine.system_tray);

@@ -345,9 +345,19 @@ namespace platf::audio {
     );
 
     if (FAILED(status)) {
-      BOOST_LOG(error) << "Couldn't get default audio endpoint [0x"sv << util::hex(status).to_string_view() << ']';
+      BOOST_LOG(warning) << "Couldn't get default audio endpoint [0x"sv << util::hex(status).to_string_view()
+                         << "]; trying the first active Win7 render endpoint.";
 
-      return nullptr;
+      collection_t collection;
+      status = device_enum->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
+      UINT count = 0;
+      if (FAILED(status) || !collection || FAILED(collection->GetCount(&count)) || count == 0 ||
+          FAILED(collection->Item(0, &device))) {
+        BOOST_LOG(error) << "No active audio render endpoint is available. Install a signed virtual audio driver or enable a physical audio device.";
+        return nullptr;
+      }
+
+      BOOST_LOG(info) << "Using the first active audio render endpoint as the Windows 7 fallback.";
     }
 
     return device;

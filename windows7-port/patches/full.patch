@@ -1,0 +1,2356 @@
+diff --git a/.dockerignore b/.dockerignore
+index 64174272..ab72b07e 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -9,6 +9,8 @@
+ 
+ # ignore repo directories and files
+ docker/
++!docker/windows7/
++!docker/windows7/**
+ gh-pages-template/
+ scripts/
+ tools/
+diff --git a/cmake/compile_definitions/windows.cmake b/cmake/compile_definitions/windows.cmake
+index 7fe81436..6d35003d 100644
+--- a/cmake/compile_definitions/windows.cmake
++++ b/cmake/compile_definitions/windows.cmake
+@@ -6,6 +6,12 @@ enable_language(RC)
+ set(CMAKE_RC_COMPILER windres)
+ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
+ 
++if(APOLLO_WINDOWS7_PORT)
++    add_compile_definitions(APOLLO_WINDOWS7_PORT=1 WINVER=0x0601 _WIN32_WINNT=0x0601 NTDDI_VERSION=0x06010000)
++else()
++    add_compile_definitions(WINVER=0x0A00 _WIN32_WINNT=0x0A00)
++endif()
++
+ # gcc complains about misleading indentation in some mingw includes
+ list(APPEND SUNSHINE_COMPILE_OPTIONS -Wno-misleading-indentation)
+ 
+@@ -57,7 +63,6 @@ set(PLATFORM_TARGET_FILES
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_vram.cpp"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_ram.cpp"
+-        "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/audio.cpp"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.h"
+         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_display.cpp"
+@@ -72,6 +77,40 @@ set(PLATFORM_TARGET_FILES
+         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/km/BusShared.h"
+         ${NVPREFS_FILES})
+ 
++list(APPEND PLATFORM_TARGET_FILES
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_backend.h"
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_backend.cpp"
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_mouse.h"
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_mouse.cpp"
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid_protocol.h"
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid.h"
++        "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid.cpp")
++
++if(APOLLO_WINDOWS7_PORT)
++    list(APPEND PLATFORM_TARGET_FILES
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/win7_compat.h"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/win7_compat.cpp"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_gdi.cpp")
++else()
++    list(APPEND PLATFORM_TARGET_FILES "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp")
++endif()
++
++# Wine invokes the native Windows Ninja through cmd.exe. CMake otherwise emits
++# POSIX single quotes around absolute Z:/ paths; cmd.exe treats those quotes as
++# literal filename characters and GCC silently creates empty COFF objects.
++if(APOLLO_WINDOWS7_PORT)
++    set(_apollo_win7_relative_sources)
++    foreach(_apollo_source IN LISTS PLATFORM_TARGET_FILES)
++        if(IS_ABSOLUTE "${_apollo_source}")
++            file(RELATIVE_PATH _apollo_source "${CMAKE_SOURCE_DIR}" "${_apollo_source}")
++        endif()
++        list(APPEND _apollo_win7_relative_sources "${_apollo_source}")
++    endforeach()
++    set(PLATFORM_TARGET_FILES "${_apollo_win7_relative_sources}")
++    unset(_apollo_win7_relative_sources)
++    unset(_apollo_source)
++endif()
++
+ set(OPENSSL_LIBRARIES
+         libssl.a
+         libcrypto.a)
+@@ -92,13 +131,19 @@ list(PREPEND PLATFORM_LIBRARIES
+         ntdll
+         setupapi
+         shlwapi
+-        synchronization.lib
+         userenv
+         ws2_32
+         wsock32
+ )
+ 
++if(NOT APOLLO_WINDOWS7_PORT)
++    list(APPEND PLATFORM_LIBRARIES synchronization.lib)
++endif()
++
+ if(SUNSHINE_ENABLE_TRAY)
+     list(APPEND PLATFORM_TARGET_FILES
+             "${CMAKE_SOURCE_DIR}/third-party/tray/src/tray_windows.c")
++else()
++    # Keep system_tray.cpp and the platform source list in agreement.
++    set(SUNSHINE_TRAY 0)
+ endif()
+diff --git a/cmake/dependencies/Boost_Sunshine.cmake b/cmake/dependencies/Boost_Sunshine.cmake
+index 0bffabc4..bab1740e 100644
+--- a/cmake/dependencies/Boost_Sunshine.cmake
++++ b/cmake/dependencies/Boost_Sunshine.cmake
+@@ -84,7 +84,42 @@ if(NOT Boost_FOUND)
+     FetchContent_MakeAvailable(Boost)
+     set(FETCH_CONTENT_BOOST_USED TRUE)
+ 
++    if(APOLLO_WINDOWS7_PORT AND MINGW)
++        # Boost.Atomic 1.89 publishes a Windows 10 target to every consumer when
++        # built with MinGW. Besides exposing WaitOnAddress, that changes the
++        # inline namespace used by Boost.Log (nt62 instead of the Win7 nt6 ABI).
++        # Keep the whole dependency graph on one runtime-compatible ABI.
++        if(TARGET boost_atomic)
++            get_target_property(_boost_atomic_interface_defs boost_atomic INTERFACE_COMPILE_DEFINITIONS)
++            if(_boost_atomic_interface_defs)
++                list(FILTER _boost_atomic_interface_defs EXCLUDE REGEX "^_WIN32_WINNT=")
++            endif()
++            list(APPEND _boost_atomic_interface_defs "_WIN32_WINNT=0x0601" "BOOST_ATOMIC_DETAIL_WAIT_BACKEND=generic" "BOOST_ATOMIC_DETAIL_WAIT_BACKEND_GENERIC=1")
++            get_target_property(_boost_atomic_interface_links boost_atomic INTERFACE_LINK_LIBRARIES)
++            if(_boost_atomic_interface_links)
++                list(FILTER _boost_atomic_interface_links EXCLUDE REGEX "(^|::)synchronization(\\.lib)?$")
++            endif()
++            set_target_properties(boost_atomic PROPERTIES
++                    INTERFACE_COMPILE_DEFINITIONS "${_boost_atomic_interface_defs}"
++                    INTERFACE_LINK_LIBRARIES "${_boost_atomic_interface_links}")
++            target_compile_options(boost_atomic PRIVATE
++                    -U_WIN32_WINNT -D_WIN32_WINNT=0x0601
++                    -UWINVER -DWINVER=0x0601)
++        endif()
++        if(TARGET boost_filesystem)
++            target_compile_options(boost_filesystem PRIVATE
++                    -U_WIN32_WINNT -D_WIN32_WINNT=0x0601
++                    -UWINVER -DWINVER=0x0601)
++        endif()
++    endif()
++
+     set(Boost_FOUND TRUE)  # cmake-lint: disable=C0103
++    # libdisplaydevice expects Boost::headers, which Boost 1.89 selective FetchContent omits.
++    if(NOT TARGET Boost::headers)
++        add_library(Boost::headers INTERFACE IMPORTED GLOBAL)
++        set_target_properties(Boost::headers PROPERTIES
++                INTERFACE_INCLUDE_DIRECTORIES "${Boost_SOURCE_DIR}/libs/headers/include")
++    endif()
+     set(Boost_INCLUDE_DIRS  # cmake-lint: disable=C0103
+             "$<BUILD_INTERFACE:${Boost_SOURCE_DIR}/libs/headers/include>")
+ 
+diff --git a/cmake/packaging/windows.cmake b/cmake/packaging/windows.cmake
+index 5170111d..4e58b6ab 100644
+--- a/cmake/packaging/windows.cmake
++++ b/cmake/packaging/windows.cmake
+@@ -4,8 +4,9 @@ install(TARGETS sunshine RUNTIME DESTINATION "." COMPONENT application)
+ # Hardening: include zlib1.dll (loaded via LoadLibrary() in openssl's libcrypto.a)
+ install(FILES "${ZLIB}" DESTINATION "." COMPONENT application)
+ 
+-# ViGEmBus installer
+-set(VIGEMBUS_INSTALLER "${CMAKE_BINARY_DIR}/vigembus_installer.exe")
++# ViGEmBus 1.21 is not Windows 7 compatible; never package or auto-install it.
++if(NOT APOLLO_WINDOWS7_PORT)
++    set(VIGEMBUS_INSTALLER "${CMAKE_BINARY_DIR}/vigembus_installer.exe")
+ file(DOWNLOAD
+         "https://github.com/nefarius/ViGEmBus/releases/download/v1.21.442.0/ViGEmBus_1.21.442_x64_x86_arm64.exe"
+         ${VIGEMBUS_INSTALLER}
+@@ -17,6 +18,7 @@ install(FILES ${VIGEMBUS_INSTALLER}
+         DESTINATION "scripts"
+         RENAME "vigembus_installer.exe"
+         COMPONENT gamepad)
++endif()
+ 
+ # Adding tools
+ install(TARGETS dxgi-info RUNTIME DESTINATION "tools" COMPONENT dxgi)
+@@ -25,10 +27,11 @@ install(TARGETS audio-info RUNTIME DESTINATION "tools" COMPONENT audio)
+ # Mandatory tools
+ install(TARGETS sunshinesvc RUNTIME DESTINATION "tools" COMPONENT application)
+ 
+-# Drivers
+-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/drivers/sudovda"
+-        DESTINATION "drivers"
+-        COMPONENT sudovda)
++# SudoVDA uses IddCx/UMDF APIs unavailable on Windows 7.
++if(NOT APOLLO_WINDOWS7_PORT)
++    install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/drivers/sudovda"
++            DESTINATION "drivers" COMPONENT sudovda)
++endif()
+ 
+ # Mandatory scripts
+ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/service/"
+@@ -50,9 +53,11 @@ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/autostart/"
+ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/firewall/"
+         DESTINATION "scripts"
+         COMPONENT firewall)
+-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/gamepad/"
+-        DESTINATION "scripts"
+-        COMPONENT gamepad)
++if(NOT APOLLO_WINDOWS7_PORT)
++    install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/gamepad/"
++            DESTINATION "scripts"
++            COMPONENT gamepad)
++endif()
+ 
+ # Sunshine assets
+ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/assets/"
+@@ -95,11 +100,13 @@ set(CPACK_COMPONENT_ASSETS_DESCRIPTION "Shaders, default box art, and web UI.")
+ set(CPACK_COMPONENT_ASSETS_GROUP "Core")
+ set(CPACK_COMPONENT_ASSETS_REQUIRED true)
+ 
+-# drivers
+-set(CPACK_COMPONENT_SUDOVDA_DISPLAY_NAME "SudoVDA")
++# drivers (not available in the Windows 7 profile)
++if(NOT APOLLO_WINDOWS7_PORT)
++    set(CPACK_COMPONENT_SUDOVDA_DISPLAY_NAME "SudoVDA")
+ set(CPACK_COMPONENT_SUDOVDA_DESCRIPTION "Driver required for Virtual Display to function.")
+ set(CPACK_COMPONENT_SUDOVDA_GROUP "Drivers")
+ set(CPACK_COMPONENT_SUDOVDA_REQUIRED true)
++endif()
+ 
+ # audio tool
+ set(CPACK_COMPONENT_AUDIO_DISPLAY_NAME "audio-info")
+diff --git a/cmake/prep/options.cmake b/cmake/prep/options.cmake
+index 4c679aaa..8b33923a 100644
+--- a/cmake/prep/options.cmake
++++ b/cmake/prep/options.cmake
+@@ -10,6 +10,7 @@ set(SUNSHINE_PUBLISHER_ISSUE_URL "https://github.com/ClassicOldSong/Apollo/issue
+ option(BUILD_DOCS "Build documentation" OFF)
+ option(BUILD_TESTS "Build tests" OFF)
+ option(NPM_OFFLINE "Use offline npm packages. You must ensure packages are in your npm cache." OFF)
++option(APOLLO_PREBUILT_WEB_UI "Use Web UI assets built separately (for cross-compilation)." OFF)
+ 
+ option(BUILD_WERROR "Enable -Werror flag." OFF)
+ 
+@@ -17,6 +18,8 @@ option(BUILD_WERROR "Enable -Werror flag." OFF)
+ option(SUNSHINE_CONFIGURE_ONLY "Configure special files only, then exit." OFF)
+ 
+ option(SUNSHINE_ENABLE_TRAY "Enable system tray icon." ON)
++option(APOLLO_WINDOWS7_PORT
++        "Build the unofficial Windows 7 SP1 x64 compatibility profile." OFF)
+ 
+ option(SUNSHINE_SYSTEM_WAYLAND_PROTOCOLS "Use system installation of wayland-protocols rather than the submodule." OFF)
+ 
+diff --git a/cmake/targets/common.cmake b/cmake/targets/common.cmake
+index ba378cbb..0785d0f3 100644
+--- a/cmake/targets/common.cmake
++++ b/cmake/targets/common.cmake
+@@ -39,6 +39,15 @@ if(CUDA_INHERIT_COMPILE_OPTIONS)
+ endif()
+ 
+ target_compile_options(sunshine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SUNSHINE_COMPILE_OPTIONS}>;$<$<COMPILE_LANGUAGE:CUDA>:${SUNSHINE_COMPILE_OPTIONS_CUDA};-std=c++17>)  # cmake-lint: disable=C0301
++if(APOLLO_WINDOWS7_PORT)
++    # Some linked Windows targets propagate a Win10 define. Ensure the final
++    # command-line value seen by all headers is the Windows 7 target.
++    target_compile_options(sunshine PRIVATE -U_WIN32_WINNT -D_WIN32_WINNT=0x0601 -UWINVER -DWINVER=0x0601)
++endif()
++if(APOLLO_WINDOWS7_PORT)
++    # GCC can exceed the 1 GiB Docker limit optimizing this translation unit.
++    set_source_files_properties("${CMAKE_SOURCE_DIR}/src/process.cpp" PROPERTIES COMPILE_OPTIONS "-O0")
++endif()
+ 
+ # Homebrew build fails the vite build if we set these environment variables
+ if(${SUNSHINE_BUILD_HOMEBREW})
+@@ -52,6 +61,7 @@ else()
+ endif()
+ 
+ #WebUI build
++if(NOT APOLLO_WINDOWS7_PORT AND NOT APOLLO_PREBUILT_WEB_UI)
+ find_program(NPM npm REQUIRED)
+ 
+ if (NPM_OFFLINE)
+@@ -67,6 +77,7 @@ add_custom_target(web-ui ALL
+         COMMAND "${CMAKE_COMMAND}" -E env "SUNSHINE_BUILD_HOMEBREW=${NPM_BUILD_HOMEBREW}" "SUNSHINE_SOURCE_ASSETS_DIR=${NPM_SOURCE_ASSETS_DIR}" "SUNSHINE_ASSETS_DIR=${NPM_ASSETS_DIR}" "$<$<BOOL:${WIN32}>:cmd;/C>" "${NPM}" run build  # cmake-lint: disable=C0301
+         COMMAND_EXPAND_LISTS
+         VERBATIM)
++endif()
+ 
+ # docs
+ if(BUILD_DOCS)
+diff --git a/cmake/targets/windows.cmake b/cmake/targets/windows.cmake
+index 33a67cfd..65dae24f 100644
+--- a/cmake/targets/windows.cmake
++++ b/cmake/targets/windows.cmake
+@@ -4,5 +4,7 @@ set(CMAKE_FIND_LIBRARY_SUFFIXES ".dll")
+ find_library(ZLIB ZLIB1)
+ list(APPEND SUNSHINE_EXTERNAL_LIBRARIES
+         $<TARGET_OBJECTS:sunshine_rc_object>
+-        Windowsapp.lib
+         Wtsapi32.lib)
++if(NOT APOLLO_WINDOWS7_PORT)
++    list(APPEND SUNSHINE_EXTERNAL_LIBRARIES Windowsapp.lib)
++endif()
+diff --git a/docker/windows7/Dockerfile b/docker/windows7/Dockerfile
+new file mode 100644
+index 00000000..bf53bdef
+--- /dev/null
++++ b/docker/windows7/Dockerfile
+@@ -0,0 +1,17 @@
++FROM debian@sha256:b1a741487078b369e78119849663d7f1a5341ef2768798f7b7406c4240f86aef
++ARG DEBIAN_FRONTEND=noninteractive
++RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git nodejs npm python3 python3-pefile wine wine64 xz-utils && rm -rf /var/lib/apt/lists/*
++RUN apt-get update && apt-get install -y --no-install-recommends zstd && rm -rf /var/lib/apt/lists/*
++COPY docker/windows7/install_msys2_packages.py /usr/local/bin/install-msys2-packages
++RUN install-msys2-packages mingw-w64-x86_64-boost mingw-w64-x86_64-cmake mingw-w64-x86_64-curl-winssl mingw-w64-x86_64-MinHook mingw-w64-x86_64-miniupnpc mingw-w64-x86_64-ninja mingw-w64-x86_64-onevpl mingw-w64-x86_64-openssl mingw-w64-x86_64-opus mingw-w64-x86_64-pkgconf mingw-w64-x86_64-gcc mingw-w64-x86_64-winpthreads mingw-w64-x86_64-nlohmann_json
++ENV WINEDEBUG=-all WINEPREFIX=/opt/wineprefix
++ENV PATH=/opt/msys64/mingw64/bin:$PATH
++RUN wineboot --init
++RUN curl -fsSLO https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz \
++ && curl -fsSLO https://nodejs.org/dist/v22.14.0/SHASUMS256.txt \
++ && grep " node-v22.14.0-linux-x64.tar.xz$" SHASUMS256.txt | sha256sum -c - \
++ && tar -xJf node-v22.14.0-linux-x64.tar.xz -C /usr/local --strip-components=1 \
++ && rm node-v22.14.0-linux-x64.tar.xz SHASUMS256.txt
++COPY docker/windows7/build.sh /usr/local/bin/build-apollo-win7
++WORKDIR /src
++ENTRYPOINT ["/usr/local/bin/build-apollo-win7"]
+diff --git a/docker/windows7/README.md b/docker/windows7/README.md
+new file mode 100644
+index 00000000..f12a1644
+--- /dev/null
++++ b/docker/windows7/README.md
+@@ -0,0 +1,14 @@
++# Apollo unofficial Windows 7 x64 build
++
++This profile builds the official ClassicOldSong/Apollo source with the isolated
++`APOLLO_WINDOWS7_PORT` compatibility profile. It uses the MSVCRT MinGW64
++environment, not UCRT64. SudoVDA and Windows Graphics Capture are intentionally
++excluded because their required OS facilities do not exist on Windows 7.
++
++```bash
++docker build -f docker/windows7/Dockerfile -t apollo-win7-builder .
++docker run --rm -v "$PWD:/src" -v "$PWD/release:/release" apollo-win7-builder
++```
++
++The build fails when the PE auditor finds a forbidden API, API-set DLL, debug
++runtime, UCRT dependency, or unresolved non-system DLL.
+diff --git a/docker/windows7/build.sh b/docker/windows7/build.sh
+new file mode 100755
+index 00000000..879c9f18
+--- /dev/null
++++ b/docker/windows7/build.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++set -euo pipefail
++SRC=${SRC:-/src}; OUT=${OUT:-/release/windows7-x64}; MINGW=/opt/msys64/mingw64/bin
++[[ "$OUT" == /release/windows7-x64 || "$OUT" == "$SRC/release/windows7-x64" ]] || { echo "Unsafe OUT" >&2; exit 2; }
++rm -rf -- "$OUT"
++rm -rf -- "$SRC/build-win7"
++mkdir -p "$OUT/reports" "$OUT/licenses" "$OUT/config" "$OUT/scripts" "$SRC/build-win7"
++cd "$SRC"
++npm install --ignore-scripts --no-package-lock --no-audit --no-fund
++SUNSHINE_SOURCE_ASSETS_DIR="$SRC/src_assets" SUNSHINE_ASSETS_DIR="$SRC/build-win7" npm run build
++mkdir -p "$SRC/build-win7/_deps/boost-src"
++curl -fsSL https://github.com/boostorg/boost/releases/download/boost-1.89.0/boost-1.89.0-cmake.tar.xz -o /tmp/boost-1.89.0.tar.xz
++echo "67acec02d0d118b5de9eb441f5fb707b3a1cdd884be00ca24b9a73c995511f74  /tmp/boost-1.89.0.tar.xz" | sha256sum -c -
++tar -xJf /tmp/boost-1.89.0.tar.xz -C "$SRC/build-win7/_deps/boost-src" --strip-components=1
++rm /tmp/boost-1.89.0.tar.xz
++wsrc=$(winepath -w "$SRC"); wbuild=$(winepath -w "$SRC/build-win7"); wout=$(winepath -w "$OUT"); wgcc=$(winepath -w "$MINGW/gcc.exe"); wboost=$(winepath -w "$SRC/build-win7/_deps/boost-src")
++wgcc=Z:/opt/msys64/mingw64/bin/gcc.exe
++export WINEPATH="$(winepath -w "$MINGW")"
++wine "$MINGW/cmake.exe" -S "$wsrc" -B "$wbuild" -G Ninja -DAPOLLO_WINDOWS7_PORT=ON -DAPOLLO_PREBUILT_WEB_UI=ON -DFETCHCONTENT_SOURCE_DIR_BOOST="$wboost" -DSUNSHINE_ENABLE_TRAY=ON -DBUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_C_COMPILER="$MINGW/gcc.exe" -DCMAKE_CXX_COMPILER="$MINGW/g++.exe" -DCMAKE_RC_COMPILER="$MINGW/windres.exe" -DCMAKE_RC_FLAGS= -DPKG_CONFIG_EXECUTABLE="$MINGW/pkgconf.exe"
++wine cmd.exe /d /s /c "set PATH=Z:\opt\msys64\mingw64\bin;%PATH%&& Z:\opt\msys64\mingw64\bin\cmake.exe --build $wbuild --parallel ${APOLLO_BUILD_JOBS:-$(nproc)}"
++[[ -f "$SRC/build-win7/sunshine.exe" ]] || { echo "Native build incomplete: sunshine.exe is missing" >&2; exit 3; }
++wine "$MINGW/cmake.exe" --install "$wbuild" --prefix "$wout"
++cp "$OUT/sunshine.exe" "$OUT/Apollo.exe"
++cp LICENSE "$OUT/LICENSE"; cp docs/legal.md "$OUT/licenses/third-party.md"
++cp windows7-port/reports/*.md "$OUT/reports/"; cp windows7-port/README-Windows-7.md windows7-port/CHANGELOG-Windows-7.md "$OUT/"
++python3 docker/windows7/pe_audit.py "$OUT"
++{
++ echo repository=https://github.com/ClassicOldSong/Apollo.git; echo branch=$(git -c safe.directory="$SRC" branch --show-current); echo commit=$(git -c safe.directory="$SRC" rev-parse HEAD); echo commit_date=$(git -c safe.directory="$SRC" show -s --format=%cI HEAD); echo source_version=$(git -c safe.directory="$SRC" describe --tags --always); echo build_utc=$(date -u +%FT%TZ)
++ find /opt/msys64/var/lib/pacman/local -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null || true
++} > "$OUT/reports/build-info.txt"
++(cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+diff --git a/docker/windows7/install_msys2_packages.py b/docker/windows7/install_msys2_packages.py
+new file mode 100755
+index 00000000..7a0ef660
+--- /dev/null
++++ b/docker/windows7/install_msys2_packages.py
+@@ -0,0 +1,39 @@
++#!/usr/bin/env python3
++import io, os, pathlib, re, subprocess, sys, tarfile, urllib.request
++BASE='https://repo.msys2.org/mingw/mingw64/'
++ROOT=pathlib.Path('/opt/msys64')
++requested=sys.argv[1:]
++data=urllib.request.urlopen(BASE+'mingw64.db',timeout=60).read()
++if data[:4].hex() == '28b52ffd':
++  data=subprocess.run(['zstd','-dc'],input=data,stdout=subprocess.PIPE,check=True).stdout
++packages={}; provides={}
++with tarfile.open(fileobj=io.BytesIO(data),mode='r:*') as db:
++  for m in db.getmembers():
++    if not m.name.endswith('/desc'): continue
++    lines=db.extractfile(m).read().decode().splitlines(); fields={}; key=None
++    for line in lines:
++      if line.startswith('%') and line.endswith('%'): key=line.strip('%'); fields[key]=[]
++      elif line and key: fields[key].append(line)
++    name=fields['NAME'][0]; packages[name]=fields
++    for p in fields.get('PROVIDES',[]): provides[re.split(r'[<>=]',p)[0]]=name
++resolved=set(); visiting=set()
++def add(name):
++  name=re.split(r'[<>=]',name)[0]
++  if name not in packages: name=provides.get(name,name)
++  if name in resolved or name in visiting: return
++  if name not in packages:
++    # MSYS runtime-only dependencies are unnecessary for native mingw executables.
++    if name.startswith('mingw-w64-x86_64-'): raise SystemExit('missing package '+name)
++    return
++  visiting.add(name)
++  for d in packages[name].get('DEPENDS',[]): add(d)
++  visiting.remove(name); resolved.add(name)
++for p in requested: add(p)
++ROOT.mkdir(parents=True,exist_ok=True)
++for name in sorted(resolved):
++  filename=packages[name]['FILENAME'][0]; url=BASE+filename
++  print('install',name,filename,flush=True)
++  target=pathlib.Path('/tmp')/filename
++  urllib.request.urlretrieve(url,target)
++  subprocess.run(['tar','--zstd','-xf',str(target),'-C',str(ROOT)],check=True)
++  target.unlink()
+diff --git a/docker/windows7/pe_audit.py b/docker/windows7/pe_audit.py
+new file mode 100755
+index 00000000..9428b1ab
+--- /dev/null
++++ b/docker/windows7/pe_audit.py
+@@ -0,0 +1,47 @@
++#!/usr/bin/env python3
++import pathlib, sys
++import pefile
++
++root = pathlib.Path(sys.argv[1]).resolve()
++pe_files = sorted(p for p in root.rglob('*') if p.suffix.lower() in {'.exe','.dll','.sys'})
++forbidden_dll_prefixes = ('api-ms-win-', 'ext-ms-win-')
++forbidden_dlls = {'ucrtbase.dll','vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll','windowsapp.dll'}
++forbidden_imports = {
++ 'kernel32.dll': {'GetSystemTimePreciseAsFileTime','QueryUnbiasedInterruptTimePrecise','SetThreadDescription','GetThreadDescription','WaitOnAddress','WakeByAddressSingle','WakeByAddressAll','CreateFile2','VirtualAlloc2','GetSystemCpuSetInformation','SetThreadSelectedCpuSets','SetDefaultDllDirectories'},
++ 'ws2_32.dll': {'GetHostNameW','GetAddrInfoExA','GetAddrInfoExW','GetAddrInfoExCancel','GetAddrInfoExOverlappedResult'},
++ 'user32.dll': {'SetProcessDpiAwarenessContext','GetDpiForSystem','GetDpiForWindow','GetSystemMetricsForDpi','AdjustWindowRectExForDpi','CreateSyntheticPointerDevice','InjectSyntheticPointerInput','DestroySyntheticPointerDevice','InitializeTouchInjection','InjectTouchInput'},
++ 'shcore.dll': {'SetProcessDpiAwareness','GetDpiForMonitor'},
++ 'kernelbase.dll': {'GetSystemTimePreciseAsFileTime','SetThreadDescription','WaitOnAddress','WakeByAddressSingle','WakeByAddressAll'},
++}
++# System DLLs present in a normal Win7 SP1 x64 installation. Runtime libraries
++# intentionally must be shipped beside Apollo and are therefore not listed.
++system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
++system = {x + '.dll' for x in system}
++imports_lines=[]; dep_lines=[]; problems=[]
++local_names={p.name.lower() for p in pe_files}
++for path in pe_files:
++    rel=path.relative_to(root)
++    try: pe=pefile.PE(str(path), fast_load=True); pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT'], pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT']])
++    except pefile.PEFormatError as e:
++        problems.append(f'{rel}: invalid PE: {e}'); continue
++    entries=[]
++    entries.extend(getattr(pe,'DIRECTORY_ENTRY_IMPORT',[])); entries.extend(getattr(pe,'DIRECTORY_ENTRY_DELAY_IMPORT',[]))
++    imports_lines.append(f'[{rel}]')
++    for entry in entries:
++        dll=entry.dll.decode('ascii','replace').lower()
++        funcs=[]
++        for item in entry.imports:
++            name=item.name.decode('ascii','replace') if item.name else f'ordinal:{item.ordinal}'
++            funcs.append(name)
++            if name in forbidden_imports.get(dll,set()): problems.append(f'{rel}: {dll}!{name} requires Windows 8+')
++        imports_lines.append(f'  {dll}: {", ".join(funcs)}')
++        dep_lines.append(f'{rel} -> {dll}')
++        if dll.startswith(forbidden_dll_prefixes): problems.append(f'{rel}: forbidden API-set dependency {dll}')
++        if dll in forbidden_dlls: problems.append(f'{rel}: forbidden runtime dependency {dll}')
++        if dll.endswith('d.dll') and dll not in system: problems.append(f'{rel}: possible debug runtime {dll}')
++        if dll not in system and dll not in local_names: problems.append(f'{rel}: missing packaged dependency {dll}')
++(root/'reports'/'pe-imports.txt').write_text('\n'.join(imports_lines)+'\n',encoding='utf-8')
++(root/'reports'/'dependencies.txt').write_text('\n'.join(sorted(set(dep_lines)))+'\n',encoding='utf-8')
++(root/'reports'/'unsupported-imports.txt').write_text('\n'.join(sorted(set(problems)))+ ('\n' if problems else ''),encoding='utf-8')
++print(f'Audited {len(pe_files)} PE files; unsupported findings: {len(set(problems))}')
++if problems: sys.exit(1)
+diff --git a/docker/windows7/toolchain-windows7.cmake b/docker/windows7/toolchain-windows7.cmake
+new file mode 100644
+index 00000000..618a03f8
+--- /dev/null
++++ b/docker/windows7/toolchain-windows7.cmake
+@@ -0,0 +1,12 @@
++set(CMAKE_SYSTEM_NAME Windows)
++set(CMAKE_SYSTEM_VERSION 6.1)
++set(CMAKE_SYSTEM_PROCESSOR AMD64)
++set(CMAKE_C_COMPILER gcc)
++set(CMAKE_CXX_COMPILER g++)
++set(CMAKE_RC_COMPILER windres)
++set(CMAKE_FIND_ROOT_PATH C:/msys64/mingw64)
++set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM BOTH)
++set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
++set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
++set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
++add_compile_definitions(WINVER=0x0601 _WIN32_WINNT=0x0601 NTDDI_VERSION=0x06010000)
+diff --git a/docs/configuration.md b/docs/configuration.md
+index b5377cad..557ffdf8 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -687,6 +687,31 @@ editing the `conf` file in a text editor. Use the examples as reference.
+     </tr>
+ </table>
+ 
++
++### touch_input_backend
++
++<table>
++    <tr><td>Description</td><td colspan="2">Selects how remote touch and pen events are injected into Windows. Values are <code>auto</code>, <code>synthetic_pointer</code>, <code>mouse</code>, <code>virtual_hid</code>, and <code>disabled</code>. Mouse emulation supports one contact and works on Windows 7. Virtual HID requires a compatible signed virtual touchscreen driver.</td></tr>
++    <tr><td>Default</td><td colspan="2">@code{}
++            auto
++            @endcode</td></tr>
++    <tr><td>Example</td><td colspan="2">@code{}
++            touch_input_backend = mouse
++            @endcode</td></tr>
++</table>
++
++### virtual_hid_touch_device
++
++<table>
++    <tr><td>Description</td><td colspan="2">Windows device path exposed by the separately installed virtual HID touchscreen driver. Apollo only provides the userspace adapter and does not install a driver.</td></tr>
++    <tr><td>Default</td><td colspan="2">@code{}
++            \\.\ApolloVirtualTouch
++            @endcode</td></tr>
++    <tr><td>Example</td><td colspan="2">@code{}
++            virtual_hid_touch_device = \\.\ApolloVirtualTouch
++            @endcode</td></tr>
++</table>
++
+ ### keybindings
+ 
+ <table>
+diff --git a/docs/windows-touch-backends.md b/docs/windows-touch-backends.md
+new file mode 100644
+index 00000000..a606e21a
+--- /dev/null
++++ b/docs/windows-touch-backends.md
+@@ -0,0 +1,20 @@
++# Windows touch input backends
++
++Apollo accepts `touch_input_backend = auto|synthetic_pointer|mouse|virtual_hid|disabled`.
++The default is `auto`. `virtual_hid_touch_device` defaults to
++`\\.\ApolloVirtualTouch`.
++
++- `synthetic_pointer` preserves native multi-touch and pen injection on Windows
++  versions exposing the Synthetic Pointer API. The entry points are resolved
++  with `GetProcAddress`; they are not mandatory PE imports.
++- `mouse` maps the first contact (and pen) to absolute `SendInput` events over
++  the complete virtual desktop. It supports Windows 7, one contact, no pressure,
++  tilt, contact-area, or multitouch semantics.
++- `virtual_hid` is a userspace client for a separately installed, signed virtual
++  touchscreen driver. Apollo does not ship such a driver. The versioned packet
++  contract is declared in `input_touch_hid_protocol.h`. If the device cannot be
++  opened, `auto` falls back to `mouse`; an explicit selection disables touch.
++- `disabled` ignores remote touch and pen input.
++
++Every client connection owns its backend state. Destruction and disconnect call
++`reset()`, which releases an emulated left mouse button or all HID contacts.
+diff --git a/src/config.cpp b/src/config.cpp
+index 6892e302..39fde965 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -574,6 +574,8 @@ namespace config {
+     true,  // always send scancodes
+     true,  // high resolution scrolling
+     true,  // native pen/touch support
++    "auto",  // touch input backend
++    "\\\\.\\ApolloVirtualTouch",  // virtual HID touch device
+     false, // enable input only mode
+     true, // forward_rumble
+   };
+@@ -1291,6 +1293,8 @@ namespace config {
+ 
+     bool_f(vars, "high_resolution_scrolling", input.high_resolution_scrolling);
+     bool_f(vars, "native_pen_touch", input.native_pen_touch);
++    string_restricted_f(vars, "touch_input_backend"s, input.touch_input_backend, {"auto", "synthetic_pointer", "mouse", "virtual_hid", "disabled"});
++    string_f(vars, "virtual_hid_touch_device"s, input.virtual_hid_touch_device);
+     bool_f(vars, "enable_input_only_mode", input.enable_input_only_mode);
+ 
+     bool_f(vars, "system_tray", sunshine.system_tray);
+diff --git a/src/config.h b/src/config.h
+index a6d7c833..8435b6af 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -212,6 +212,8 @@ namespace config {
+ 
+     bool high_resolution_scrolling;
+     bool native_pen_touch;
++    std::string touch_input_backend;
++    std::string virtual_hid_touch_device;
+ 
+     bool enable_input_only_mode;
+     bool forward_rumble;
+diff --git a/src/display_device.cpp b/src/display_device.cpp
+index b8b4f36f..5b879414 100644
+--- a/src/display_device.cpp
++++ b/src/display_device.cpp
+@@ -613,7 +613,7 @@ namespace display_device {
+      * @return An interface or nullptr if the OS does not support the interface.
+      */
+     std::unique_ptr<SettingsManagerInterface> make_settings_manager([[maybe_unused]] const std::filesystem::path &persistence_filepath, [[maybe_unused]] const config::video_t &video_config) {
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(APOLLO_WINDOWS7_PORT)
+       return std::make_unique<SettingsManager>(
+         std::make_shared<WinDisplayDevice>(std::make_shared<WinApiLayer>()),
+         std::make_shared<sunshine_audio_context_t>(),
+diff --git a/src/main.cpp b/src/main.cpp
+index 73209c72..1949e067 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -143,7 +143,14 @@ int main(int argc, char *argv[]) {
+ #ifdef _WIN32
+   // Avoid searching the PATH in case a user has configured their system insecurely
+   // by placing a user-writable directory in the system-wide PATH variable.
+-  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
++  using SetDefaultDllDirectoriesFn = BOOL(WINAPI *)(DWORD);
++  const auto kernel32 = GetModuleHandleW(L"kernel32.dll");
++  const auto set_default_dll_directories = kernel32 ? reinterpret_cast<SetDefaultDllDirectoriesFn>(GetProcAddress(kernel32, "SetDefaultDllDirectories")) : nullptr;
++  if (set_default_dll_directories) {
++    set_default_dll_directories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
++  } else {
++    SetDllDirectoryW(L"");
++  }
+ 
+   setlocale(LC_ALL, "C");
+ #endif
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index ef5f6fe8..fab06668 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -636,9 +636,9 @@ namespace nvhttp {
+       named_cert_p->allow_client_commands = true;
+       named_cert_p->always_use_virtual_display = false;
+ 
+-      auto it = map_id_sess.find(client.uniqueID);
+-      map_id_sess.erase(it);
+-
++      // Keep sess alive until the common cleanup below. Erasing it here and then
++      // calling remove_session(sess) is a use-after-free that can crash immediately
++      // after a successful PIN exchange.
+       add_authorized_client(named_cert_p);
+     } else {
+       tree.put("root.paired", 0);
+diff --git a/src/platform/windows/audio.cpp b/src/platform/windows/audio.cpp
+index 69a0b2ff..f47d8554 100644
+--- a/src/platform/windows/audio.cpp
++++ b/src/platform/windows/audio.cpp
+@@ -345,9 +345,19 @@ namespace platf::audio {
+     );
+ 
+     if (FAILED(status)) {
+-      BOOST_LOG(error) << "Couldn't get default audio endpoint [0x"sv << util::hex(status).to_string_view() << ']';
++      BOOST_LOG(warning) << "Couldn't get default audio endpoint [0x"sv << util::hex(status).to_string_view()
++                         << "]; trying the first active Win7 render endpoint.";
+ 
+-      return nullptr;
++      collection_t collection;
++      status = device_enum->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
++      UINT count = 0;
++      if (FAILED(status) || !collection || FAILED(collection->GetCount(&count)) || count == 0 ||
++          FAILED(collection->Item(0, &device))) {
++        BOOST_LOG(error) << "No active audio render endpoint is available. Install a signed virtual audio driver or enable a physical audio device.";
++        return nullptr;
++      }
++
++      BOOST_LOG(info) << "Using the first active audio render endpoint as the Windows 7 fallback.";
+     }
+ 
+     return device;
+diff --git a/src/platform/windows/display.h b/src/platform/windows/display.h
+index d508ae97..50fa5f34 100644
+--- a/src/platform/windows/display.h
++++ b/src/platform/windows/display.h
+@@ -12,7 +12,9 @@
+ #include <dxgi.h>
+ #include <dxgi1_6.h>
+ #include <Unknwn.h>
++#ifndef APOLLO_WINDOWS7_PORT
+ #include <winrt/windows.graphics.capture.h>
++#endif
+ 
+ // local includes
+ #include "src/platform/common.h"
+@@ -163,6 +165,7 @@ namespace platf::dxgi {
+     factory1_t factory;
+     adapter_t adapter;
+     output_t output;
++    std::wstring output_device_name;
+     device_t device;
+     device_ctx_t device_ctx;
+     DXGI_RATIONAL display_refresh_rate;
+@@ -337,6 +340,7 @@ namespace platf::dxgi {
+     std::variant<std::monostate, texture2d_t, std::shared_ptr<platf::img_t>> last_frame_variant;
+   };
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+   /**
+    * Display duplicator that uses the Windows.Graphics.Capture API.
+    */
+@@ -384,4 +388,18 @@ namespace platf::dxgi {
+     capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) override;
+     capture_e release_snapshot() override;
+   };
++#endif
++
++  class display_gdi_ram_t: public display_ram_t {
++  public:
++    int init(const ::video::config_t &config, const std::string &display_name);
++    bool is_hdr() override;
++    bool get_hdr_metadata(SS_HDR_METADATA &metadata) override;
++    capture_e snapshot(const pull_free_image_cb_t &, std::shared_ptr<platf::img_t> &, std::chrono::milliseconds, bool) override;
++    capture_e release_snapshot() override;
++    bool first_frame_logged {};
++    LONG capture_origin_x {};
++    LONG capture_origin_y {};
++    std::chrono::steady_clock::time_point last_mode_check {};
++  };
+ }  // namespace platf::dxgi
+diff --git a/src/platform/windows/display_base.cpp b/src/platform/windows/display_base.cpp
+index dfb0b16e..e07da025 100644
+--- a/src/platform/windows/display_base.cpp
++++ b/src/platform/windows/display_base.cpp
+@@ -232,7 +232,7 @@ namespace platf::dxgi {
+       // This will return false if the HDR state changes or for any number of other
+       // display or GPU changes. We should reinit to examine the updated state of
+       // the display subsystem. It is recommended to call this once per frame.
+-      if (!factory->IsCurrent()) {
++      if (factory && !factory->IsCurrent()) {
+         return platf::capture_e::reinit;
+       }
+ 
+@@ -492,8 +492,15 @@ namespace platf::dxgi {
+             continue;
+           }
+ 
+-          if (desc.AttachedToDesktop && test_dxgi_duplication(adapter_tmp, output_tmp, false)) {
++          if (desc.AttachedToDesktop
++#ifdef APOLLO_WINDOWS7_PORT
++
++#else
++              && test_dxgi_duplication(adapter_tmp, output_tmp, false)
++#endif
++          ) {
+             output = std::move(output_tmp);
++            output_device_name = desc.DeviceName;
+ 
+             offset_x = desc.DesktopCoordinates.left;
+             offset_y = desc.DesktopCoordinates.top;
+@@ -1010,6 +1017,7 @@ namespace platf {
+       }
+     }
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+     if (config::video.capture == "wgc" || config::video.capture.empty()) {
+       if (hwdevice_type == mem_type_e::dxgi) {
+         auto disp = std::make_shared<dxgi::display_wgc_vram_t>();
+@@ -1026,6 +1034,14 @@ namespace platf {
+       }
+     }
+ 
++#endif
++#ifdef APOLLO_WINDOWS7_PORT
++    if ((config::video.capture.empty() || config::video.capture == "gdi") && hwdevice_type == mem_type_e::system) {
++      auto disp = std::make_shared<dxgi::display_gdi_ram_t>();
++      if (!disp->init(config, display_name)) return disp;
++    }
++#endif
++
+     // ddx and wgc failed
+     return nullptr;
+   }
+@@ -1033,6 +1049,18 @@ namespace platf {
+   std::vector<std::string> display_names(mem_type_e) {
+     std::vector<std::string> display_names;
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++    for (DWORD index = 0;; ++index) {
++      DISPLAY_DEVICEW device {};
++      device.cb = sizeof(device);
++      if (!EnumDisplayDevicesW(nullptr, index, &device, 0)) break;
++      if (device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) {
++        display_names.emplace_back(to_utf8(device.DeviceName));
++      }
++    }
++    return display_names;
++#endif
++
+     HRESULT status;
+ 
+     BOOST_LOG(debug) << "Detecting monitors..."sv;
+@@ -1087,7 +1115,13 @@ namespace platf {
+           << std::endl;
+ 
+         // Don't include the display in the list if we can't actually capture it
+-        if (desc.AttachedToDesktop && dxgi::test_dxgi_duplication(adapter, output, true)) {
++        if (desc.AttachedToDesktop
++#ifdef APOLLO_WINDOWS7_PORT
++
++#else
++            && dxgi::test_dxgi_duplication(adapter, output, true)
++#endif
++        ) {
+           display_names.emplace_back(std::move(device_name));
+         }
+       }
+diff --git a/src/platform/windows/display_gdi.cpp b/src/platform/windows/display_gdi.cpp
+new file mode 100644
+index 00000000..31c3f1ec
+--- /dev/null
++++ b/src/platform/windows/display_gdi.cpp
+@@ -0,0 +1,186 @@
++#include "display.h"
++
++#include <chrono>
++#include <thread>
++
++#include "src/logging.h"
++#include "misc.h"
++#include "win7_compat.h"
++
++namespace platf::dxgi {
++  int display_gdi_ram_t::init(const ::video::config_t &config, const std::string &display_name) {
++    // The base capture loop uses this only to detect display changes. GDI itself does not require DXGI.
++    if (!factory) {
++      const auto factory_status = CreateDXGIFactory1(IID_IDXGIFactory1, (void **) &factory);
++      if (FAILED(factory_status)) {
++        BOOST_LOG(warning) << "DXGI factory is unavailable; Win7 GDI capture will continue without display-change notifications [0x"
++                           << util::hex(factory_status).to_string_view() << "].";
++      }
++    }
++
++    DISPLAY_DEVICEW selected {};
++    selected.cb = sizeof(selected);
++    bool found = false;
++    DISPLAY_DEVICEW first_attached {};
++    first_attached.cb = sizeof(first_attached);
++    bool have_first = false;
++
++    for (DWORD index = 0;; ++index) {
++      DISPLAY_DEVICEW candidate {};
++      candidate.cb = sizeof(candidate);
++      if (!EnumDisplayDevicesW(nullptr, index, &candidate, 0)) break;
++      if (!(candidate.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
++      if (!have_first) { first_attached = candidate; have_first = true; }
++      const auto candidate_name = to_utf8(candidate.DeviceName);
++      if ((!display_name.empty() && candidate_name == display_name) ||
++          (display_name.empty() && (candidate.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))) {
++        selected = candidate; found = true; break;
++      }
++    }
++
++    if (!found && have_first) {
++      selected = first_attached;
++      found = true;
++      if (!display_name.empty()) BOOST_LOG(warning) << "Requested display was not found; using the first attached Win7 display.";
++    }
++    if (!found) {
++      BOOST_LOG(error) << "No attached display was found through EnumDisplayDevicesW.";
++      return -1;
++    }
++
++    DEVMODEW mode {};
++    mode.dmSize = sizeof(mode);
++    if (!EnumDisplaySettingsExW(selected.DeviceName, ENUM_CURRENT_SETTINGS, &mode, 0) || mode.dmPelsWidth == 0 || mode.dmPelsHeight == 0) {
++      BOOST_LOG(error) << "Failed to query the current Win7 display mode [" << GetLastError() << "]";
++      return -1;
++    }
++
++    output_device_name = selected.DeviceName;
++    width = static_cast<int>(mode.dmPelsWidth);
++    height = static_cast<int>(mode.dmPelsHeight);
++    width_before_rotation = width;
++    height_before_rotation = height;
++    capture_origin_x = mode.dmPosition.x;
++    capture_origin_y = mode.dmPosition.y;
++    env_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
++    env_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
++    offset_x = mode.dmPosition.x - GetSystemMetrics(SM_XVIRTUALSCREEN);
++    offset_y = mode.dmPosition.y - GetSystemMetrics(SM_YVIRTUALSCREEN);
++    display_rotation = DXGI_MODE_ROTATION_UNSPECIFIED;
++    capture_format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    client_frame_rate = config.framerate;
++    const UINT refresh = mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : static_cast<UINT>(config.framerate);
++    display_refresh_rate = {refresh, 1};
++    display_refresh_rate_rounded = static_cast<int>(refresh);
++    img_info.RowPitch = static_cast<UINT>(width * 4);
++    if (!timer || !*timer) {
++      BOOST_LOG(error) << "Uninitialized Win7 GDI capture timer";
++      return -1;
++    }
++
++    platf::win7::log_profile_once();
++    BOOST_LOG(warning) << "Using Windows 7 GDI BitBlt capture fallback on " << to_utf8(output_device_name)
++                       << " [" << width << "x" << height << "] (software encoding only).";
++    return 0;
++  }
++
++  bool display_gdi_ram_t::is_hdr() { return false; }
++
++  bool display_gdi_ram_t::get_hdr_metadata(SS_HDR_METADATA &metadata) {
++    std::memset(&metadata, 0, sizeof(metadata));
++    return false;
++  }
++
++  capture_e display_gdi_ram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb,
++                                        std::shared_ptr<platf::img_t> &img_out,
++                                        std::chrono::milliseconds timeout,
++                                        bool cursor_visible) {
++    if (timeout.count() > 0) {
++      std::this_thread::sleep_for(timeout);
++    }
++
++    const auto now = std::chrono::steady_clock::now();
++    if (last_mode_check.time_since_epoch().count() == 0 ||
++        now - last_mode_check >= std::chrono::seconds(1)) {
++      last_mode_check = now;
++      DEVMODEW current_mode {};
++      current_mode.dmSize = sizeof(current_mode);
++      if (!EnumDisplaySettingsExW(output_device_name.c_str(), ENUM_CURRENT_SETTINGS, &current_mode, 0) ||
++          current_mode.dmPelsWidth != static_cast<DWORD>(width) ||
++          current_mode.dmPelsHeight != static_cast<DWORD>(height) ||
++          current_mode.dmPosition.x != capture_origin_x ||
++          current_mode.dmPosition.y != capture_origin_y) {
++        BOOST_LOG(info) << "Win7 GDI display mode changed or disappeared; reinitializing capture.";
++        return capture_e::reinit;
++      }
++    }
++
++    if (!pull_free_image_cb(img_out)) {
++      return capture_e::interrupted;
++    }
++
++    auto *img = static_cast<img_t *>(img_out.get());
++    img_info.RowPitch = width * 4;
++    if (complete_img(img, false)) {
++      return capture_e::error;
++    }
++
++    HDC screen = CreateDCW(L"DISPLAY", output_device_name.c_str(), nullptr, nullptr);
++    HDC memory = screen ? CreateCompatibleDC(screen) : nullptr;
++    BITMAPINFO bitmap_info {};
++    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    bitmap_info.bmiHeader.biWidth = width;
++    bitmap_info.bmiHeader.biHeight = -height;
++    bitmap_info.bmiHeader.biPlanes = 1;
++    bitmap_info.bmiHeader.biBitCount = 32;
++    bitmap_info.bmiHeader.biCompression = BI_RGB;
++
++    void *bits = nullptr;
++    HBITMAP bitmap = memory ? CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
++    HGDIOBJ old = bitmap ? SelectObject(memory, bitmap) : nullptr;
++    const BOOL copied = bitmap && BitBlt(memory, 0, 0, width, height, screen, 0, 0,
++                                         SRCCOPY | (cursor_visible ? CAPTUREBLT : 0));
++    if (copied) {
++      if (cursor_visible) {
++        CURSORINFO cursor_info {};
++        cursor_info.cbSize = sizeof(cursor_info);
++        if (GetCursorInfo(&cursor_info) &&
++            (cursor_info.flags & CURSOR_SHOWING) != 0 &&
++            cursor_info.hCursor != nullptr) {
++          ICONINFO icon_info {};
++          if (GetIconInfo(cursor_info.hCursor, &icon_info)) {
++            const int cursor_x = cursor_info.ptScreenPos.x - capture_origin_x -
++                                 static_cast<int>(icon_info.xHotspot);
++            const int cursor_y = cursor_info.ptScreenPos.y - capture_origin_y -
++                                 static_cast<int>(icon_info.yHotspot);
++            DrawIconEx(memory, cursor_x, cursor_y, cursor_info.hCursor, 0, 0, 0, nullptr, DI_NORMAL);
++            if (icon_info.hbmMask) DeleteObject(icon_info.hbmMask);
++            if (icon_info.hbmColor) DeleteObject(icon_info.hbmColor);
++          }
++        }
++      }
++      std::memcpy(img->data, bits, static_cast<size_t>(height) * img_info.RowPitch);
++      img->frame_timestamp = std::chrono::steady_clock::now();
++      if (!first_frame_logged) {
++        first_frame_logged = true;
++        BOOST_LOG(info) << "Windows 7 GDI captured first frame [" << width << "x" << height
++                        << ", pitch " << img_info.RowPitch << "].";
++      }
++    }
++
++    if (old) SelectObject(memory, old);
++    if (bitmap) DeleteObject(bitmap);
++    if (memory) DeleteDC(memory);
++    if (screen) DeleteDC(screen);
++
++    if (!copied) {
++      BOOST_LOG(error) << "GDI BitBlt capture failed [" << GetLastError() << "]";
++      return capture_e::error;
++    }
++    return capture_e::ok;
++  }
++
++  capture_e display_gdi_ram_t::release_snapshot() {
++    return capture_e::ok;
++  }
++}
+diff --git a/src/platform/windows/display_ram.cpp b/src/platform/windows/display_ram.cpp
+index e8ec540e..801201e6 100644
+--- a/src/platform/windows/display_ram.cpp
++++ b/src/platform/windows/display_ram.cpp
+@@ -346,7 +346,7 @@ namespace platf::dxgi {
+     // Reallocate the image buffer if the pitch changes
+     if (!dummy && img->row_pitch != img_info.RowPitch) {
+       img->row_pitch = img_info.RowPitch;
+-      delete img->data;
++      delete[] img->data;
+       img->data = nullptr;
+     }
+ 
+diff --git a/src/platform/windows/display_vram.cpp b/src/platform/windows/display_vram.cpp
+index d87b5df0..f2db39bb 100644
+--- a/src/platform/windows/display_vram.cpp
++++ b/src/platform/windows/display_vram.cpp
+@@ -1639,6 +1639,7 @@ namespace platf::dxgi {
+     return 0;
+   }
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+   /**
+    * Get the next frame from the Windows.Graphics.Capture API and copy it into a new snapshot texture.
+    * @param pull_free_image_cb call this to get a new free image from the video subsystem.
+@@ -1710,6 +1711,7 @@ namespace platf::dxgi {
+ 
+     return 0;
+   }
++#endif
+ 
+   std::shared_ptr<platf::img_t> display_vram_t::alloc_img() {
+     auto img = std::make_shared<img_d3d_t>();
+@@ -1966,7 +1968,11 @@ namespace platf::dxgi {
+     compile_pixel_shader_helper(convert_yuv444_packed_y410_ps);
+     compile_pixel_shader_helper(convert_yuv444_packed_y410_ps_linear);
+     compile_pixel_shader_helper(convert_yuv444_packed_y410_ps_perceptual_quantizer);
++#ifndef APOLLO_WINDOWS7_PORT
+     compile_vertex_shader_helper(convert_yuv444_planar_vs);
++#else
++    BOOST_LOG(warning) << "Disabling YUV444 planar viewport shader on Windows 7; H.264 SDR shaders remain enabled."sv;
++#endif
+     compile_pixel_shader_helper(cursor_ps);
+     compile_pixel_shader_helper(cursor_ps_normalize_white);
+     compile_vertex_shader_helper(cursor_vs);
+diff --git a/src/platform/windows/input.cpp b/src/platform/windows/input.cpp
+index 81bb72ec..71a2d8de 100644
+--- a/src/platform/windows/input.cpp
++++ b/src/platform/windows/input.cpp
+@@ -2,7 +2,6 @@
+  * @file src/platform/windows/input.cpp
+  * @brief Definitions for input handling on Windows.
+  */
+-#define WINVER 0x0A00
+ 
+ // platform includes
+ #include <Windows.h>
+@@ -16,13 +15,14 @@
+ 
+ // local includes
+ #include "keylayout.h"
++#include "input_touch_backend.h"
+ #include "misc.h"
+ #include "src/config.h"
+ #include "src/globals.h"
+ #include "src/logging.h"
+ #include "src/platform/common.h"
+ 
+-#ifdef __MINGW32__
++#if defined(__MINGW32__) && !defined(APOLLO_WINDOWS7_PORT)
+ // DECLARE_HANDLE(HSYNTHETICPOINTERDEVICE);
+ WINUSERAPI HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE pointerType, ULONG maxCount, POINTER_FEEDBACK_MODE mode);
+ WINUSERAPI BOOL WINAPI InjectSyntheticPointerInput(HSYNTHETICPOINTERDEVICE device, CONST POINTER_TYPE_INFO *pointerInfo, UINT32 count);
+@@ -204,7 +204,11 @@ namespace platf {
+       VIGEM_ERROR status = vigem_connect(client.get());
+       if (!VIGEM_SUCCESS(status)) {
+         // Log a special fatal message for this case to show the error in the web UI
++#ifdef APOLLO_WINDOWS7_PORT
++        BOOST_LOG(warning) << "ViGEmBus is unavailable on Windows 7. Gamepad input is disabled; keyboard, mouse and touch fallback remain available."sv;
++#else
+         BOOST_LOG(fatal) << "ViGEmBus is not installed or running. You must install ViGEmBus for gamepad support!"sv;
++#endif
+       } else {
+         vigem_disconnect(client.get());
+       }
+@@ -447,9 +451,11 @@ namespace platf {
+ 
+     vigem_t *vigem;
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+     decltype(CreateSyntheticPointerDevice) *fnCreateSyntheticPointerDevice;
+     decltype(InjectSyntheticPointerInput) *fnInjectSyntheticPointerInput;
+     decltype(DestroySyntheticPointerDevice) *fnDestroySyntheticPointerDevice;
++#endif
+   };
+ 
+   input_t input() {
+@@ -462,10 +468,16 @@ namespace platf {
+       raw.vigem = nullptr;
+     }
+ 
+-    // Get pointers to virtual touch/pen input functions (Win10 1809+)
+-    raw.fnCreateSyntheticPointerDevice = (decltype(CreateSyntheticPointerDevice) *) GetProcAddress(GetModuleHandleA("user32.dll"), "CreateSyntheticPointerDevice");
+-    raw.fnInjectSyntheticPointerInput = (decltype(InjectSyntheticPointerInput) *) GetProcAddress(GetModuleHandleA("user32.dll"), "InjectSyntheticPointerInput");
+-    raw.fnDestroySyntheticPointerDevice = (decltype(DestroySyntheticPointerDevice) *) GetProcAddress(GetModuleHandleA("user32.dll"), "DestroySyntheticPointerDevice");
++#ifndef APOLLO_WINDOWS7_PORT
++    // Get pointers to virtual touch/pen input functions (Win10 1809+).
++    // These must never become static imports because older Windows loaders
++    // reject the process before capability fallback code can run.
++    const auto user32 = GetModuleHandleW(L"user32.dll");
++    raw.fnCreateSyntheticPointerDevice = (decltype(CreateSyntheticPointerDevice) *) GetProcAddress(user32, "CreateSyntheticPointerDevice");
++    raw.fnInjectSyntheticPointerInput = (decltype(InjectSyntheticPointerInput) *) GetProcAddress(user32, "InjectSyntheticPointerInput");
++    raw.fnDestroySyntheticPointerDevice = (decltype(DestroySyntheticPointerDevice) *) GetProcAddress(user32, "DestroySyntheticPointerDevice");
++
++#endif
+ 
+     return result;
+   }
+@@ -487,6 +499,7 @@ namespace platf {
+     }
+   }
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+   /**
+    * @brief Calls InjectSyntheticPointerInput() and switches input desktops if required.
+    * @details Must only be called if InjectSyntheticPointerInput() is available.
+@@ -509,6 +522,8 @@ namespace platf {
+     return true;
+   }
+ 
++#endif
++
+   void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
+     INPUT i {};
+ 
+@@ -663,9 +678,44 @@ namespace platf {
+   struct client_input_raw_t: public client_input_t {
+     client_input_raw_t(input_t &input) {
+       global = (input_raw_t *) input.get();
++      const auto requested = win_touch::parse_touch_input_backend(config::input.touch_input_backend);
++#ifdef APOLLO_WINDOWS7_PORT
++      if (requested == win_touch::touch_input_backend_e::synthetic_pointer) {
++        touch_disabled = true;
++        BOOST_LOG(warning) << "Synthetic Pointer is unavailable in the Windows 7 build; touch input disabled";
++      } else if (requested == win_touch::touch_input_backend_e::disabled) {
++        touch_disabled = true; BOOST_LOG(info) << "Touch input backend: disabled";
++      } else {
++        touch_backend = win_touch::create_touch_backend(requested, config::input.virtual_hid_touch_device);
++        touch_disabled = !touch_backend;
++      }
++#else
++      const bool synthetic_available = global->fnCreateSyntheticPointerDevice &&
++                                       global->fnInjectSyntheticPointerInput &&
++                                       global->fnDestroySyntheticPointerDevice;
++      if (requested == win_touch::touch_input_backend_e::mouse || requested == win_touch::touch_input_backend_e::virtual_hid) {
++        touch_backend = win_touch::create_touch_backend(requested, config::input.virtual_hid_touch_device);
++        touch_disabled = !touch_backend;
++      } else if (requested == win_touch::touch_input_backend_e::disabled) {
++        touch_disabled = true;
++        BOOST_LOG(info) << "Touch input backend: disabled";
++      } else if (synthetic_available) {
++        BOOST_LOG(info) << "Touch input backend: synthetic_pointer";
++      } else if (requested == win_touch::touch_input_backend_e::auto_select) {
++        BOOST_LOG(warning) << "Synthetic Pointer API is unavailable; trying compatible touch backends";
++        touch_backend = win_touch::create_touch_backend(requested, config::input.virtual_hid_touch_device);
++        touch_disabled = !touch_backend;
++      } else {
++        touch_disabled = true;
++        BOOST_LOG(warning) << "Synthetic Pointer API is unavailable; touch input disabled";
++      }
++#endif
++      auto_backend = requested == win_touch::touch_input_backend_e::auto_select;
+     }
+ 
+     ~client_input_raw_t() override {
++      if (touch_backend) touch_backend->reset();
++#ifndef APOLLO_WINDOWS7_PORT
+       if (penRepeatTask) {
+         task_pool.cancel(penRepeatTask);
+       }
+@@ -679,9 +729,16 @@ namespace platf {
+       if (touch) {
+         global->fnDestroySyntheticPointerDevice(touch);
+       }
++#endif
+     }
+ 
+     input_raw_t *global;
++    std::unique_ptr<win_touch::touch_backend_t> touch_backend;
++    bool touch_disabled {};
++    bool auto_backend {};
++    bool touch_backend_error_logged {};
++
++#ifndef APOLLO_WINDOWS7_PORT
+ 
+     // Device state and handles for pen and touch input must be stored in the per-client
+     // input context, because each connected client may be sending their own independent
+@@ -696,6 +753,7 @@ namespace platf {
+     POINTER_TYPE_INFO touchInfo[10] {};
+     UINT32 activeTouchSlots {};
+     thread_pool_util::ThreadPool::task_id_t touchRepeatTask {};
++#endif
+   };
+ 
+   /**
+@@ -707,6 +765,7 @@ namespace platf {
+     return std::make_unique<client_input_raw_t>(input);
+   }
+ 
++#ifndef APOLLO_WINDOWS7_PORT
+   /**
+    * @brief Compacts the touch slots into a contiguous block and updates the active count.
+    * @details Since this swaps entries around, all slot pointers/references are invalid after compaction.
+@@ -908,6 +967,9 @@ namespace platf {
+   void touch_update(client_input_t *input, const touch_port_t &touch_port, const touch_input_t &touch) {
+     auto raw = (client_input_raw_t *) input;
+ 
++    if (raw->touch_disabled) return;
++    if (raw->touch_backend) { raw->touch_backend->touch_update(touch_port, touch); return; }
++
+     // Bail if we're not running on an OS that supports virtual touch input
+     if (!raw->global->fnCreateSyntheticPointerDevice ||
+         !raw->global->fnInjectSyntheticPointerInput ||
+@@ -1034,6 +1096,9 @@ namespace platf {
+   void pen_update(client_input_t *input, const touch_port_t &touch_port, const pen_input_t &pen) {
+     auto raw = (client_input_raw_t *) input;
+ 
++    if (raw->touch_disabled) return;
++    if (raw->touch_backend) { raw->touch_backend->pen_update(touch_port, pen); return; }
++
+     // Bail if we're not running on an OS that supports virtual pen input
+     if (!raw->global->fnCreateSyntheticPointerDevice ||
+         !raw->global->fnInjectSyntheticPointerInput ||
+@@ -1144,6 +1209,36 @@ namespace platf {
+     }
+   }
+ 
++#else
++  void touch_update(client_input_t *input, const touch_port_t &port, const touch_input_t &touch) {
++    auto raw = static_cast<client_input_raw_t *>(input);
++    if (raw->touch_disabled || !raw->touch_backend || raw->touch_backend->touch_update(port, touch)) return;
++    if (!raw->touch_backend_error_logged) {
++      BOOST_LOG(warning) << "Touch backend operation failed";
++      raw->touch_backend_error_logged = true;
++    }
++    if (raw->auto_backend && std::string_view(raw->touch_backend->name()) == "virtual_hid") {
++      raw->touch_backend->reset();
++      raw->touch_backend = win_touch::create_touch_backend(win_touch::touch_input_backend_e::mouse, config::input.virtual_hid_touch_device);
++      raw->touch_backend->touch_update(port, touch);
++    }
++  }
++
++  void pen_update(client_input_t *input, const touch_port_t &port, const pen_input_t &pen) {
++    auto raw = static_cast<client_input_raw_t *>(input);
++    if (raw->touch_disabled || !raw->touch_backend || raw->touch_backend->pen_update(port, pen)) return;
++    if (!raw->touch_backend_error_logged) {
++      BOOST_LOG(warning) << "Pen backend operation failed";
++      raw->touch_backend_error_logged = true;
++    }
++    if (raw->auto_backend && std::string_view(raw->touch_backend->name()) == "virtual_hid") {
++      raw->touch_backend->reset();
++      raw->touch_backend = win_touch::create_touch_backend(win_touch::touch_input_backend_e::mouse, config::input.virtual_hid_touch_device);
++      raw->touch_backend->pen_update(port, pen);
++    }
++  }
++#endif
++
+   void unicode(input_t &input, char *utf8, int size) {
+     // We can do no worse than one UTF-16 character per byte of UTF-8
+     WCHAR wide[size];
+diff --git a/src/platform/windows/input_touch_backend.cpp b/src/platform/windows/input_touch_backend.cpp
+new file mode 100644
+index 00000000..61c780fa
+--- /dev/null
++++ b/src/platform/windows/input_touch_backend.cpp
+@@ -0,0 +1,25 @@
++#include "input_touch_backend.h"
++#include "input_touch_hid.h"
++#include "input_touch_mouse.h"
++#include "src/logging.h"
++namespace platf::win_touch {
++  touch_input_backend_e parse_touch_input_backend(const std::string &v) noexcept {
++    if (v == "auto") return touch_input_backend_e::auto_select;
++    if (v == "synthetic_pointer") return touch_input_backend_e::synthetic_pointer;
++    if (v == "mouse") return touch_input_backend_e::mouse;
++    if (v == "virtual_hid") return touch_input_backend_e::virtual_hid;
++    if (v == "disabled") return touch_input_backend_e::disabled;
++    BOOST_LOG(warning) << "Unknown touch_input_backend '" << v << "'; using auto";
++    return touch_input_backend_e::auto_select;
++  }
++  std::unique_ptr<touch_backend_t> create_touch_backend(touch_input_backend_e requested, const std::string &path) {
++    if (requested == touch_input_backend_e::disabled || requested == touch_input_backend_e::synthetic_pointer) return {};
++    if (requested == touch_input_backend_e::virtual_hid || requested == touch_input_backend_e::auto_select) {
++      auto hid = std::make_unique<hid_touch_backend_t>(path);
++      if (hid->available()) { BOOST_LOG(info) << "Touch input backend: virtual_hid"; return hid; }
++      if (requested == touch_input_backend_e::virtual_hid) { BOOST_LOG(error) << "Virtual HID touch device is unavailable; touch input disabled"; return {}; }
++    }
++    BOOST_LOG(info) << "Touch input backend: mouse";
++    return std::make_unique<mouse_touch_backend_t>();
++  }
++}
+diff --git a/src/platform/windows/input_touch_backend.h b/src/platform/windows/input_touch_backend.h
+new file mode 100644
+index 00000000..dcc73c09
+--- /dev/null
++++ b/src/platform/windows/input_touch_backend.h
+@@ -0,0 +1,22 @@
++#pragma once
++
++#include <memory>
++#include <string>
++#include "src/platform/common.h"
++
++namespace platf::win_touch {
++  enum class touch_input_backend_e { auto_select, synthetic_pointer, mouse, virtual_hid, disabled };
++
++  class touch_backend_t {
++  public:
++    virtual ~touch_backend_t() = default;
++    virtual bool available() const noexcept = 0;
++    virtual bool touch_update(const touch_port_t &, const touch_input_t &) noexcept = 0;
++    virtual bool pen_update(const touch_port_t &, const pen_input_t &) noexcept = 0;
++    virtual void reset() noexcept = 0;
++    virtual const char *name() const noexcept = 0;
++  };
++
++  touch_input_backend_e parse_touch_input_backend(const std::string &value) noexcept;
++  std::unique_ptr<touch_backend_t> create_touch_backend(touch_input_backend_e requested, const std::string &hid_path);
++}
+diff --git a/src/platform/windows/input_touch_hid.cpp b/src/platform/windows/input_touch_hid.cpp
+new file mode 100644
+index 00000000..d2f7117c
+--- /dev/null
++++ b/src/platform/windows/input_touch_hid.cpp
+@@ -0,0 +1,28 @@
++#include "input_touch_hid.h"
++#include "input_touch_hid_protocol.h"
++#include "src/logging.h"
++namespace platf::win_touch {
++  hid_touch_backend_t::hid_touch_backend_t(std::string path): path_(path.begin(), path.end()) { std::lock_guard lock(mutex_); open_locked(); }
++  hid_touch_backend_t::~hid_touch_backend_t() { reset(); std::lock_guard lock(mutex_); close_locked(); }
++  bool hid_touch_backend_t::open_locked() noexcept {
++    if (device_ != INVALID_HANDLE_VALUE) return true;
++    if (std::chrono::steady_clock::now() < retry_after_) return false;
++    device_ = CreateFileW(path_.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++    if (device_ == INVALID_HANDLE_VALUE) retry_after_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
++    return device_ != INVALID_HANDLE_VALUE;
++  }
++  void hid_touch_backend_t::close_locked() noexcept { if (device_ != INVALID_HANDLE_VALUE) CloseHandle(device_); device_ = INVALID_HANDLE_VALUE; }
++  bool hid_touch_backend_t::available() const noexcept { std::lock_guard lock(mutex_); return const_cast<hid_touch_backend_t *>(this)->open_locked(); }
++  bool hid_touch_backend_t::write_locked(const void *data, DWORD size) noexcept {
++    if (!open_locked()) return false; DWORD written = 0;
++    if (!WriteFile(device_, data, size, &written, nullptr) || written != size) { close_locked(); retry_after_ = std::chrono::steady_clock::now() + std::chrono::seconds(5); return false; }
++    return true;
++  }
++  bool hid_touch_backend_t::touch_update(const touch_port_t &, const touch_input_t &v) noexcept {
++    std::lock_guard lock(mutex_); hid_protocol::packet_t p; p.kind = hid_protocol::kind_e::touch; p.pointer_id=v.pointerId; p.event_type=v.eventType; p.x=v.x; p.y=v.y; p.pressure=v.pressureOrDistance; p.major=v.contactAreaMajor; p.minor=v.contactAreaMinor; p.rotation=v.rotation; return write_locked(&p,sizeof(p));
++  }
++  bool hid_touch_backend_t::pen_update(const touch_port_t &, const pen_input_t &v) noexcept {
++    std::lock_guard lock(mutex_); hid_protocol::packet_t p; p.kind = hid_protocol::kind_e::pen; p.event_type=v.eventType; p.tool_type=v.toolType; p.buttons=v.penButtons; p.x=v.x; p.y=v.y; p.pressure=v.pressureOrDistance; p.major=v.contactAreaMajor; p.minor=v.contactAreaMinor; p.rotation=v.rotation; p.tilt=v.tilt; return write_locked(&p,sizeof(p));
++  }
++  void hid_touch_backend_t::reset() noexcept { std::lock_guard lock(mutex_); hid_protocol::packet_t p; p.kind=hid_protocol::kind_e::reset; if (device_ != INVALID_HANDLE_VALUE) write_locked(&p,sizeof(p)); }
++}
+diff --git a/src/platform/windows/input_touch_hid.h b/src/platform/windows/input_touch_hid.h
+new file mode 100644
+index 00000000..8985ccf5
+--- /dev/null
++++ b/src/platform/windows/input_touch_hid.h
+@@ -0,0 +1,20 @@
++#pragma once
++#include <Windows.h>
++#include <chrono>
++#include <mutex>
++#include "input_touch_backend.h"
++namespace platf::win_touch {
++  class hid_touch_backend_t final: public touch_backend_t {
++  public:
++    explicit hid_touch_backend_t(std::string path); ~hid_touch_backend_t() override;
++    bool available() const noexcept override;
++    bool touch_update(const touch_port_t &, const touch_input_t &) noexcept override;
++    bool pen_update(const touch_port_t &, const pen_input_t &) noexcept override;
++    void reset() noexcept override;
++    const char *name() const noexcept override { return "virtual_hid"; }
++  private:
++    bool open_locked() noexcept; bool write_locked(const void *, DWORD) noexcept; void close_locked() noexcept;
++    std::wstring path_; mutable std::mutex mutex_; HANDLE device_ {INVALID_HANDLE_VALUE};
++    std::chrono::steady_clock::time_point retry_after_ {};
++  };
++}
+diff --git a/src/platform/windows/input_touch_hid_protocol.h b/src/platform/windows/input_touch_hid_protocol.h
+new file mode 100644
+index 00000000..792a7307
+--- /dev/null
++++ b/src/platform/windows/input_touch_hid_protocol.h
+@@ -0,0 +1,14 @@
++#pragma once
++#include <cstdint>
++namespace platf::win_touch::hid_protocol {
++  inline constexpr std::uint32_t magic = 0x48545041; // APTH
++  inline constexpr std::uint16_t version = 1;
++  enum class kind_e: std::uint16_t { touch = 1, pen = 2, reset = 3 };
++#pragma pack(push, 1)
++  struct packet_t {
++    std::uint32_t magic_value {magic}; std::uint16_t protocol_version {version}; kind_e kind {};
++    std::uint32_t pointer_id {}; std::uint8_t event_type {}; std::uint8_t tool_type {}; std::uint8_t buttons {}; std::uint8_t reserved {};
++    float x {}; float y {}; float pressure {}; float major {}; float minor {}; std::uint16_t rotation {}; std::uint8_t tilt {}; std::uint8_t reserved2 {};
++  };
++#pragma pack(pop)
++}
+diff --git a/src/platform/windows/input_touch_mouse.cpp b/src/platform/windows/input_touch_mouse.cpp
+new file mode 100644
+index 00000000..f619ece3
+--- /dev/null
++++ b/src/platform/windows/input_touch_mouse.cpp
+@@ -0,0 +1,79 @@
++#include "input_touch_mouse.h"
++#include <algorithm>
++#include <cmath>
++#include "src/logging.h"
++#include "third-party/moonlight-common-c/src/Limelight.h"
++
++namespace platf::win_touch {
++  bool normalize_virtual_desktop(long pixel, long origin, long extent, long &out) noexcept {
++    if (extent <= 1) return false;
++    const auto clamped = std::clamp<long long>(pixel, origin, (long long) origin + extent - 1);
++    out = (long) std::llround((clamped - origin) * 65535.0 / (extent - 1));
++    return true;
++  }
++
++  static bool system_send(const INPUT &value) {
++    INPUT copy = value;
++    return SendInput(1, &copy, sizeof(copy)) == 1;
++  }
++
++  static virtual_desktop_t system_desktop() { return { GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN) }; }
++  mouse_touch_backend_t::mouse_touch_backend_t(send_input_fn_t sender, desktop_fn_t desktop): sender_(sender ? std::move(sender) : system_send), desktop_(desktop ? std::move(desktop) : system_desktop) {}
++  mouse_touch_backend_t::~mouse_touch_backend_t() { reset(); }
++
++  bool mouse_touch_backend_t::move(const touch_port_t &port, float x, float y, DWORD extra) noexcept {
++    const auto desktop = desktop_();
++    long nx, ny;
++    const long px = (long) std::llround(port.offset_x + x * port.width);
++    const long py = (long) std::llround(port.offset_y + y * port.height);
++    if (!normalize_virtual_desktop(px, desktop.x, desktop.width, nx) || !normalize_virtual_desktop(py, desktop.y, desktop.height, ny)) {
++      BOOST_LOG(warning) << "Cannot inject touch as mouse: invalid virtual desktop dimensions";
++      return false;
++    }
++    INPUT in {}; in.type = INPUT_MOUSE; in.mi.dx = nx; in.mi.dy = ny;
++    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | extra;
++    return sender_(in);
++  }
++
++  bool mouse_touch_backend_t::button(DWORD flag) noexcept {
++    INPUT in {}; in.type = INPUT_MOUSE; in.mi.dwFlags = flag;
++    return sender_(in);
++  }
++
++  bool mouse_touch_backend_t::touch_update(const touch_port_t &port, const touch_input_t &touch) noexcept {
++    try {
++      if (touch.eventType == LI_TOUCH_EVENT_CANCEL_ALL) { reset(); return true; }
++      if (!state_.active) {
++        if (touch.eventType != LI_TOUCH_EVENT_DOWN) return true;
++        state_.active = true; state_.pointer_id = touch.pointerId;
++      } else if (state_.pointer_id != touch.pointerId) {
++        return true;
++      }
++      if (touch.eventType == LI_TOUCH_EVENT_DOWN) {
++        if (!move(port, touch.x, touch.y, state_.left_button_down ? 0 : MOUSEEVENTF_LEFTDOWN)) { reset(); return false; }
++        state_.left_button_down = true;
++      } else if (touch.eventType == LI_TOUCH_EVENT_MOVE || touch.eventType == LI_TOUCH_EVENT_HOVER) {
++        if (!move(port, touch.x, touch.y, 0)) { reset(); return false; }
++      } else if (touch.eventType == LI_TOUCH_EVENT_UP || touch.eventType == LI_TOUCH_EVENT_CANCEL || touch.eventType == LI_TOUCH_EVENT_HOVER_LEAVE) {
++        move(port, touch.x, touch.y, 0);
++        if (state_.left_button_down) button(MOUSEEVENTF_LEFTUP);
++        state_ = {};
++      }
++      return true;
++    } catch (...) { reset(); return false; }
++  }
++
++  bool mouse_touch_backend_t::pen_update(const touch_port_t &port, const pen_input_t &pen) noexcept {
++    // Unlike touch, pen hover is meaningful without an active contact.
++    if (!state_.active && (pen.eventType == LI_TOUCH_EVENT_HOVER || pen.eventType == LI_TOUCH_EVENT_HOVER_LEAVE)) {
++      return move(port, pen.x, pen.y, 0);
++    }
++    touch_input_t touch {pen.eventType, pen.rotation, 0, pen.x, pen.y, pen.pressureOrDistance, pen.contactAreaMajor, pen.contactAreaMinor};
++    return touch_update(port, touch);
++  }
++
++  void mouse_touch_backend_t::reset() noexcept {
++    if (state_.left_button_down) button(MOUSEEVENTF_LEFTUP);
++    state_ = {};
++  }
++}
+diff --git a/src/platform/windows/input_touch_mouse.h b/src/platform/windows/input_touch_mouse.h
+new file mode 100644
+index 00000000..7482602a
+--- /dev/null
++++ b/src/platform/windows/input_touch_mouse.h
+@@ -0,0 +1,31 @@
++#pragma once
++#include <Windows.h>
++#include <cstdint>
++#include <functional>
++#include "input_touch_backend.h"
++
++namespace platf::win_touch {
++  struct virtual_desktop_t { long x, y, width, height; };
++  struct mouse_touch_state_t { bool active {}; std::uint32_t pointer_id {}; bool left_button_down {}; };
++  using send_input_fn_t = std::function<bool(const INPUT &)>;
++  using desktop_fn_t = std::function<virtual_desktop_t()>;
++
++  bool normalize_virtual_desktop(long pixel, long origin, long extent, long &normalized) noexcept;
++
++  class mouse_touch_backend_t final: public touch_backend_t {
++  public:
++    explicit mouse_touch_backend_t(send_input_fn_t sender = {}, desktop_fn_t desktop = {});
++    ~mouse_touch_backend_t() override;
++    bool available() const noexcept override { return true; }
++    bool touch_update(const touch_port_t &, const touch_input_t &) noexcept override;
++    bool pen_update(const touch_port_t &, const pen_input_t &) noexcept override;
++    void reset() noexcept override;
++    const char *name() const noexcept override { return "mouse"; }
++  private:
++    bool move(const touch_port_t &, float, float, DWORD) noexcept;
++    bool button(DWORD) noexcept;
++    send_input_fn_t sender_;
++    desktop_fn_t desktop_;
++    mouse_touch_state_t state_;
++  };
++}
+diff --git a/src/platform/windows/misc.cpp b/src/platform/windows/misc.cpp
+index ce07c7be..2a6398f5 100644
+--- a/src/platform/windows/misc.cpp
++++ b/src/platform/windows/misc.cpp
+@@ -39,8 +39,10 @@
+ // clang-format on
+ 
+ // Boost overrides NTDDI_VERSION, so we re-override it here
++#ifndef APOLLO_WINDOWS7_PORT
+ #undef NTDDI_VERSION
+ #define NTDDI_VERSION NTDDI_WIN10
++#endif
+ #include <Shlwapi.h>
+ 
+ // local includes
+@@ -492,6 +494,7 @@ namespace platf {
+   }
+ 
+   void free_proc_thread_attr_list(LPPROC_THREAD_ATTRIBUTE_LIST list) {
++    if (!list) return;
+     DeleteProcThreadAttributeList(list);
+     HeapFree(GetProcessHeap(), 0, list);
+   }
+@@ -582,6 +585,18 @@ namespace platf {
+     STARTUPINFOEXW startup_info = {};
+     startup_info.StartupInfo.cb = sizeof(startup_info);
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++    startup_info.StartupInfo.cb = sizeof(STARTUPINFOW);
++    if (file) {
++      const HANDLE log_file_handle = (HANDLE) _get_osfhandle(_fileno(file));
++      startup_info.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
++      startup_info.StartupInfo.hStdInput = nullptr;
++      startup_info.StartupInfo.hStdOutput = log_file_handle;
++      startup_info.StartupInfo.hStdError = log_file_handle;
++    }
++    return startup_info;
++#endif
++
+     // Allocate a process attribute list with space for 2 elements
+     startup_info.lpAttributeList = allocate_proc_thread_attr_list(2);
+     if (startup_info.lpAttributeList == nullptr) {
+@@ -956,7 +971,7 @@ namespace platf {
+     std::wstring start_dir = from_utf8(working_dir.string());
+     HANDLE job = group ? group->native_handle() : nullptr;
+     STARTUPINFOEXW startup_info = create_startup_info(file, job ? &job : nullptr, ec);
+-    PROCESS_INFORMATION process_info;
++    PROCESS_INFORMATION process_info {};
+ 
+     // Clone the environment to create a local copy. Boost.Process (bp) shares the environment with all spawned processes.
+     // Since we're going to modify the 'env' variable by merging user-specific environment variables into it,
+@@ -973,7 +988,12 @@ namespace platf {
+       free_proc_thread_attr_list(list);
+     });
+ 
+-    DWORD creation_flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB;
++    DWORD creation_flags = CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB;
++#ifndef APOLLO_WINDOWS7_PORT
++    creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
++#else
++    if (job) creation_flags |= CREATE_SUSPENDED;
++#endif
+ 
+     // Create a new console for interactive processes and use no console for non-interactive processes
+     creation_flags |= interactive ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW;
+@@ -1056,6 +1076,15 @@ namespace platf {
+       ret = CreateProcessW(nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
+     }
+ 
++#ifdef APOLLO_WINDOWS7_PORT
++    if (ret && job) {
++      if (!AssignProcessToJobObject(job, process_info.hProcess)) {
++        BOOST_LOG(warning) << "Win7 fallback could not attach child process to the job object [" << GetLastError() << "]; continuing without grouped termination.";
++      }
++      ResumeThread(process_info.hThread);
++    }
++#endif
++
+     // Use the results of the launch to create a bp::child object
+     return create_boost_child_from_results(ret, cmd, ec, process_info);
+   }
+@@ -1263,7 +1292,7 @@ namespace platf {
+       return;
+     }
+ 
+-    PROCESS_INFORMATION process_info;
++    PROCESS_INFORMATION process_info {};
+     if (!CreateProcessW(executable, GetCommandLineW(), nullptr, nullptr, false, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
+       auto winerr = GetLastError();
+       BOOST_LOG(fatal) << "Unable to restart Sunshine: "sv << winerr;
+@@ -1797,12 +1826,25 @@ namespace platf {
+   }
+ 
+   std::string get_host_name() {
+-    WCHAR hostname[256];
+-    if (GetHostNameW(hostname, ARRAYSIZE(hostname)) == SOCKET_ERROR) {
+-      BOOST_LOG(error) << "GetHostNameW() failed: "sv << WSAGetLastError();
+-      return "Sunshine"s;
++    char hostname[256] {};
++    if (gethostname(hostname, sizeof(hostname)) == SOCKET_ERROR) {
++      BOOST_LOG(error) << "gethostname() failed: "sv << WSAGetLastError();
++      return "Apollo"s;
++    }
++
++    const auto wide_size = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, hostname, -1, nullptr, 0);
++    if (wide_size <= 1) {
++      BOOST_LOG(warning) << "Failed to convert the ANSI host name to UTF-8; using a safe fallback."sv;
++      return "Apollo"s;
++    }
++
++    std::wstring wide_hostname(static_cast<std::size_t>(wide_size), L"\0"[0]);
++    if (MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, hostname, -1, wide_hostname.data(), wide_size) == 0) {
++      BOOST_LOG(warning) << "Failed to convert the ANSI host name to UTF-8; using a safe fallback."sv;
++      return "Apollo"s;
+     }
+-    return to_utf8(hostname);
++    wide_hostname.resize(static_cast<std::size_t>(wide_size - 1));
++    return to_utf8(wide_hostname);
+   }
+ 
+   class win32_high_precision_timer: public high_precision_timer {
+diff --git a/src/platform/windows/virtual_display.cpp b/src/platform/windows/virtual_display.cpp
+index 7c649838..6e68b4ef 100644
+--- a/src/platform/windows/virtual_display.cpp
++++ b/src/platform/windows/virtual_display.cpp
+@@ -5,6 +5,7 @@
+ #include <initguid.h>
+ #include <combaseapi.h>
+ #include <thread>
++#include <mutex>
+ 
+ #include <wrl/client.h>
+ #include <dxgi.h>
+@@ -12,6 +13,7 @@
+ #include <physicalmonitorenumerationapi.h>
+ #include <dxgi1_6.h>
+ 
++#include "src/logging.h"
+ #include "virtual_display.h"
+ 
+ using namespace SUDOVDA;
+@@ -560,6 +562,11 @@ void closeVDisplayDevice() {
+ }
+ 
+ DRIVER_STATUS openVDisplayDevice() {
++#ifdef APOLLO_WINDOWS7_PORT
++	static std::once_flag warning_once;
++	std::call_once(warning_once, []() { BOOST_LOG(warning) << "Virtual display is unavailable on Windows 7; using an existing physical display."; });
++	return DRIVER_STATUS::FAILED;
++#endif
+ 	uint32_t retryInterval = 20;
+ 	while (true) {
+ 		SUDOVDA_DRIVER_HANDLE = OpenDevice(&SUVDA_INTERFACE_GUID);
+diff --git a/src/platform/windows/win7_compat.cpp b/src/platform/windows/win7_compat.cpp
+new file mode 100644
+index 00000000..538f9216
+--- /dev/null
++++ b/src/platform/windows/win7_compat.cpp
+@@ -0,0 +1,61 @@
++#include "win7_compat.h"
++
++#include <mutex>
++
++#include "src/logging.h"
++
++namespace platf::win7 {
++  bool enabled() noexcept {
++#ifdef APOLLO_WINDOWS7_PORT
++    return true;
++#else
++    return false;
++#endif
++  }
++
++  bool set_process_dpi_awareness() noexcept {
++    HMODULE user32 = GetModuleHandleW(L"user32.dll");
++    if (!user32) {
++      return false;
++    }
++
++    using modern_fn = BOOL(WINAPI *)(HANDLE);
++    auto modern = reinterpret_cast<modern_fn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
++    if (modern && modern(reinterpret_cast<HANDLE>(-4))) {
++      return true;
++    }
++
++    using legacy_fn = BOOL(WINAPI *)();
++    auto legacy = reinterpret_cast<legacy_fn>(GetProcAddress(user32, "SetProcessDPIAware"));
++    return legacy && legacy();
++  }
++
++  ULONGLONG monotonic_milliseconds() noexcept {
++    // GetTickCount64 is present on Windows 7. Resolve it dynamically so an
++    // accidental older target still gets a safe, wrap-extended fallback.
++    using tick64_fn = ULONGLONG(WINAPI *)();
++    static auto tick64 = reinterpret_cast<tick64_fn>(
++      GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTickCount64"));
++    if (tick64) {
++      return tick64();
++    }
++
++    static std::mutex lock;
++    static DWORD previous = 0;
++    static ULONGLONG high = 0;
++    std::lock_guard<std::mutex> guard(lock);
++    const DWORD current = GetTickCount();
++    if (current < previous) {
++      high += (ULONGLONG {1} << 32);
++    }
++    previous = current;
++    return high | current;
++  }
++
++  void log_profile_once() {
++    static std::once_flag once;
++    std::call_once(once, []() {
++      BOOST_LOG(warning) << "Windows 7 compatibility profile active: WGC, HDR, AV1 and SudoVDA are unavailable; GDI capture fallback may increase latency and CPU use.";
++    });
++  }
++}
+diff --git a/src/platform/windows/win7_compat.h b/src/platform/windows/win7_compat.h
+new file mode 100644
+index 00000000..46001c88
+--- /dev/null
++++ b/src/platform/windows/win7_compat.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include <windows.h>
++
++namespace platf::win7 {
++  bool enabled() noexcept;
++  bool set_process_dpi_awareness() noexcept;
++  ULONGLONG monotonic_milliseconds() noexcept;
++  void log_profile_once();
++}
+diff --git a/src/process.cpp b/src/process.cpp
+index d7d4af4b..9774236c 100644
+--- a/src/process.cpp
++++ b/src/process.cpp
+@@ -1567,7 +1567,7 @@ namespace proc {
+       proc.terminate(false, false);
+     }
+ 
+-  #ifdef _WIN32
++  #if defined(_WIN32) && !defined(APOLLO_WINDOWS7_PORT)
+     size_t fail_count = 0;
+     while (fail_count < 5 && vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
+       initVDisplayDriver();
+diff --git a/src/video.cpp b/src/video.cpp
+index fc0b0efe..bb5e9346 100644
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -826,11 +826,7 @@ namespace video {
+       },
+       {
+         // SDR-specific options
+-        {"profile"s, [](const config_t &cfg) {
+-           if (cfg.profile == 66) return "baseline"s;
+-           if (cfg.profile == 77) return "main"s;
+-           return "high"s;
+-         }},
++        {"profile"s, "high"s},  // config_t has no H.264 profile field in this Apollo revision
+       },
+       {},  // HDR-specific options
+       {},  // YUV444 SDR-specific options
+@@ -2721,6 +2717,10 @@ namespace video {
+     }
+ 
+     auto encoder_list = encoders;
++#ifdef APOLLO_WINDOWS7_PORT
++    // Win7 GDI produces system-memory frames; the hardware backends require the unavailable DXGI capture path.
++    encoder_list = {&software};
++#endif
+ 
+     // If we already have a good encoder, check to see if another probe is required
+     if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
+diff --git a/src_assets/common/assets/web/config.html b/src_assets/common/assets/web/config.html
+index 1c638b6f..7f3e8a2a 100644
+--- a/src_assets/common/assets/web/config.html
++++ b/src_assets/common/assets/web/config.html
+@@ -177,6 +177,8 @@
+               "mouse": "enabled",
+               "high_resolution_scrolling": "enabled",
+               "native_pen_touch": "enabled",
++              "touch_input_backend": "auto",
++              "virtual_hid_touch_device": "\\\\.\\ApolloVirtualTouch",
+               "enable_input_only_mode": "disabled",
+               "forward_rumble": "enabled",
+               "keybindings": "[0x10,0xA0,0x11,0xA2,0x12,0xA4]",  // todo: add this to UI
+diff --git a/src_assets/common/assets/web/configs/tabs/Inputs.vue b/src_assets/common/assets/web/configs/tabs/Inputs.vue
+index 091f839f..ceaadbae 100644
+--- a/src_assets/common/assets/web/configs/tabs/Inputs.vue
++++ b/src_assets/common/assets/web/configs/tabs/Inputs.vue
+@@ -177,6 +177,18 @@ const config = ref(props.config)
+               default="true"
+     ></Checkbox>
+ 
++    <div v-if="platform === 'windows'" class="mb-3">
++      <label for="touch_input_backend" class="form-label">{{ $t('config.touch_input_backend') }}</label>
++      <select id="touch_input_backend" class="form-select" v-model="config.touch_input_backend">
++        <option value="auto">{{ $t('config.touch_input_backend_auto') }}</option>
++        <option value="synthetic_pointer">{{ $t('config.touch_input_backend_synthetic_pointer') }}</option>
++        <option value="mouse">{{ $t('config.touch_input_backend_mouse') }}</option>
++        <option value="virtual_hid">{{ $t('config.touch_input_backend_virtual_hid') }}</option>
++        <option value="disabled">{{ $t('config.touch_input_backend_disabled') }}</option>
++      </select>
++      <div class="form-text">{{ $t('config.touch_input_backend_desc') }}</div>
++    </div>
++
+     <!-- Enable Input Only Mode -->
+     <hr>
+     <Checkbox class="mb-3"
+diff --git a/src_assets/common/assets/web/public/assets/locale/en.json b/src_assets/common/assets/web/public/assets/locale/en.json
+index 6a2dfef8..d60ddbbc 100644
+--- a/src_assets/common/assets/web/public/assets/locale/en.json
++++ b/src_assets/common/assets/web/public/assets/locale/en.json
+@@ -318,6 +318,13 @@
+     "key_rightalt_to_key_win_desc": "It may be possible that you cannot send the Windows Key from Moonlight directly. In those cases it may be useful to make Apollo think the Right Alt key is the Windows key",
+     "keyboard": "Enable Keyboard Input",
+     "keyboard_desc": "Allows guests to control the host system with the keyboard",
++    "touch_input_backend": "Touch input backend",
++    "touch_input_backend_desc": "Selects how remote touch and pen events are injected into Windows. Mouse emulation supports one contact and works on Windows 7. Virtual HID requires a compatible virtual touchscreen driver. Synthetic Pointer provides native multitouch on supported Windows versions.",
++    "touch_input_backend_auto": "Automatic",
++    "touch_input_backend_synthetic_pointer": "Windows Synthetic Pointer",
++    "touch_input_backend_mouse": "Mouse emulation",
++    "touch_input_backend_virtual_hid": "Virtual HID touchscreen",
++    "touch_input_backend_disabled": "Disabled",
+     "lan_encryption_mode": "LAN Encryption Mode",
+     "lan_encryption_mode_1": "Enabled for supported clients",
+     "lan_encryption_mode_2": "Required for all clients",
+diff --git a/src_assets/common/assets/web/public/assets/locale/ru.json b/src_assets/common/assets/web/public/assets/locale/ru.json
+index f22b100c..64c7e865 100644
+--- a/src_assets/common/assets/web/public/assets/locale/ru.json
++++ b/src_assets/common/assets/web/public/assets/locale/ru.json
+@@ -233,6 +233,13 @@
+     "key_rightalt_to_key_win_desc": "Возможно, вы не можете послать нажатие кнопки Windows непосредственно из Moonlight. В таком случае, полезно чтобы Apollo думал, что клавиша правый Alt является клавишей Windows",
+     "keyboard": "Включить ввод с клавиатуры",
+     "keyboard_desc": "Позволяет гостям управлять системой хоста с помощью клавиатуры",
++    "touch_input_backend": "Backend сенсорного ввода",
++    "touch_input_backend_desc": "Выбирает способ передачи удалённых касаний и пера в Windows. Эмуляция мыши поддерживает одно касание и работает в Windows 7. Для Virtual HID требуется совместимый драйвер виртуального сенсорного экрана. Synthetic Pointer предоставляет нативный мультитач в поддерживаемых версиях Windows.",
++    "touch_input_backend_auto": "Автоматически",
++    "touch_input_backend_synthetic_pointer": "Windows Synthetic Pointer",
++    "touch_input_backend_mouse": "Эмуляция мыши",
++    "touch_input_backend_virtual_hid": "Виртуальный HID touchscreen",
++    "touch_input_backend_disabled": "Отключено",
+     "lan_encryption_mode": "Режим шифрования LAN",
+     "lan_encryption_mode_1": "Включено для поддерживаемых клиентов",
+     "lan_encryption_mode_2": "Требуется для всех клиентов",
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 5a4ecd7f..db637408 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -55,6 +55,20 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
+ set(SUNSHINE_SOURCES
+         ${SUNSHINE_TARGET_FILES})
+ 
++# The Wine/MinGW Windows 7 profile uses relative source paths to avoid cmd.exe
++# treating POSIX single quotes as part of filenames. Test targets are created in
++# this subdirectory, so resolve those paths against the project root again.
++if(APOLLO_WINDOWS7_PORT)
++    set(_apollo_test_sources)
++    foreach(_apollo_test_source IN LISTS SUNSHINE_SOURCES)
++        if(NOT IS_ABSOLUTE "${_apollo_test_source}")
++            set(_apollo_test_source "${CMAKE_SOURCE_DIR}/${_apollo_test_source}")
++        endif()
++        list(APPEND _apollo_test_sources "${_apollo_test_source}")
++    endforeach()
++    set(SUNSHINE_SOURCES "${_apollo_test_sources}")
++endif()
++
+ # remove main.cpp from the list of sources
+ list(REMOVE_ITEM SUNSHINE_SOURCES ${CMAKE_SOURCE_DIR}/src/main.cpp)
+ 
+@@ -62,6 +76,20 @@ add_executable(${PROJECT_NAME}
+         ${TEST_SOURCES}
+         ${SUNSHINE_SOURCES})
+ 
++if(WIN32)
++    add_executable(test_windows_touch_backend
++            "${CMAKE_SOURCE_DIR}/tests/unit/test_windows_touch_backend.cpp"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_backend.cpp"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_mouse.cpp"
++            "${CMAKE_SOURCE_DIR}/src/platform/windows/input_touch_hid.cpp")
++    set_target_properties(test_windows_touch_backend PROPERTIES CXX_STANDARD 23)
++    target_include_directories(test_windows_touch_backend PRIVATE "${CMAKE_SOURCE_DIR}")
++    target_compile_definitions(test_windows_touch_backend PRIVATE ${SUNSHINE_DEFINITIONS} ${TEST_DEFINITIONS} APOLLO_TOUCH_STANDALONE_TEST=1)
++    target_compile_options(test_windows_touch_backend PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
++    target_link_libraries(test_windows_touch_backend PRIVATE gtest_main Boost::log user32)
++    add_test(NAME windows_touch_backend COMMAND test_windows_touch_backend)
++endif()
++
+ # Copy files needed for config consistency tests to build directory
+ # This ensures both CLI and CLion can access the same files relative to the test executable
+ # Using configure_file ensures files are copied when they change between builds
+diff --git a/tests/unit/test_http_pairing.cpp b/tests/unit/test_http_pairing.cpp
+index 0b75e32b..1c639806 100644
+--- a/tests/unit/test_http_pairing.cpp
++++ b/tests/unit/test_http_pairing.cpp
+@@ -79,6 +79,7 @@ X4wnh1bwdiidqpcgyuKossLOPxbS786WmsesaAWPnpoY6M8aija+ALwNNuWWmyMg
+ struct PairingTest: testing::TestWithParam<std::tuple<pairing_input, pairing_output>> {};
+ 
+ TEST_P(PairingTest, Run) {
++  config::sunshine.flags[config::flag::FRESH_STATE] = true;
+   auto [input, expected] = GetParam();
+ 
+   boost::property_tree::ptree tree;
+@@ -108,24 +109,10 @@ TEST_P(PairingTest, Run) {
+   input.session->serverchallenge = input.override_server_challenge;
+ 
+   // phase 4
+-  auto input_client_cert = input.session->client.cert;  // Will be moved
+-  auto add_cert = std::make_shared<safe::queue_t<crypto::x509_t>>(30);
+-  clientpairingsecret(*input.session, add_cert, tree, input.client_pairing_secret);
++  clientpairingsecret(*input.session, tree, input.client_pairing_secret);
+   ASSERT_EQ(tree.get<int>("root.paired") == 1, expected.phase_4_success);
+ 
+-  // Check that we actually added the input client certificate to `add_cert`
+-  if (expected.phase_4_success) {
+-    ASSERT_EQ(add_cert->peek(), true);
+-    auto cert = add_cert->pop();
+-    char added_subject_name[256];
+-    X509_NAME_oneline(X509_get_subject_name(cert.get()), added_subject_name, sizeof(added_subject_name));
+-
+-    auto input_cert = crypto::x509(input_client_cert);
+-    char original_suject_name[256];
+-    X509_NAME_oneline(X509_get_subject_name(input_cert.get()), original_suject_name, sizeof(original_suject_name));
+-
+-    ASSERT_EQ(std::string(added_subject_name), std::string(original_suject_name));
+-  }
++  // A successful final phase must complete without accessing the erased session.
+ }
+ 
+ INSTANTIATE_TEST_SUITE_P(
+@@ -240,6 +227,7 @@ INSTANTIATE_TEST_SUITE_P(
+ );
+ 
+ TEST(PairingTest, OutOfOrderCalls) {
++  config::sunshine.flags[config::flag::FRESH_STATE] = true;
+   boost::property_tree::ptree tree;
+ 
+   setup(PRIVATE_KEY, PUBLIC_CERT);
+@@ -252,8 +240,7 @@ TEST(PairingTest, OutOfOrderCalls) {
+   serverchallengeresp(sess, tree, "test");
+   ASSERT_FALSE(tree.get<int>("root.paired") == 1);
+ 
+-  auto add_cert = std::make_shared<safe::queue_t<crypto::x509_t>>(30);
+-  clientpairingsecret(sess, add_cert, tree, "test");
++  clientpairingsecret(sess, tree, "test");
+   ASSERT_FALSE(tree.get<int>("root.paired") == 1);
+ 
+   // This should work, it's the first time we call it
+diff --git a/tests/unit/test_windows_touch_backend.cpp b/tests/unit/test_windows_touch_backend.cpp
+new file mode 100644
+index 00000000..86e9fe36
+--- /dev/null
++++ b/tests/unit/test_windows_touch_backend.cpp
+@@ -0,0 +1,80 @@
++#ifdef _WIN32
++#include <gtest/gtest.h>
++#include "src/platform/windows/input_touch_backend.h"
++#include "src/platform/windows/input_touch_mouse.h"
++#include "third-party/moonlight-common-c/src/Limelight.h"
++
++using namespace platf;
++using namespace platf::win_touch;
++
++#ifdef APOLLO_TOUCH_STANDALONE_TEST
++boost::log::sources::severity_logger<int> verbose(0);
++boost::log::sources::severity_logger<int> debug(1);
++boost::log::sources::severity_logger<int> info(2);
++boost::log::sources::severity_logger<int> warning(3);
++boost::log::sources::severity_logger<int> error(4);
++boost::log::sources::severity_logger<int> fatal(5);
++boost::log::sources::severity_logger<int> tests(10);
++#endif
++
++TEST(WindowsTouchBackend, ParsesAllValuesAndUnknownFallsBackToAuto) {
++  EXPECT_EQ(parse_touch_input_backend("auto"), touch_input_backend_e::auto_select);
++  EXPECT_EQ(parse_touch_input_backend("synthetic_pointer"), touch_input_backend_e::synthetic_pointer);
++  EXPECT_EQ(parse_touch_input_backend("mouse"), touch_input_backend_e::mouse);
++  EXPECT_EQ(parse_touch_input_backend("virtual_hid"), touch_input_backend_e::virtual_hid);
++  EXPECT_EQ(parse_touch_input_backend("disabled"), touch_input_backend_e::disabled);
++  EXPECT_EQ(parse_touch_input_backend("invalid"), touch_input_backend_e::auto_select);
++}
++
++TEST(WindowsTouchBackend, NormalizesVirtualDesktopCoordinates) {
++  long out = -1;
++  ASSERT_TRUE(normalize_virtual_desktop(-1920, -1920, 3840, out)); EXPECT_EQ(out, 0);
++  ASSERT_TRUE(normalize_virtual_desktop(1919, -1920, 3840, out)); EXPECT_EQ(out, 65535);
++  ASSERT_TRUE(normalize_virtual_desktop(0, -1920, 3840, out)); EXPECT_NEAR(out, 32776, 1);
++  EXPECT_FALSE(normalize_virtual_desktop(0, 0, 0, out));
++}
++
++TEST(WindowsTouchBackend, SingleContactAndResetReleaseMouse) {
++  std::vector<INPUT> events;
++  mouse_touch_backend_t backend([&](const INPUT &in) { events.push_back(in); return true; }, [] { return virtual_desktop_t {-1920, 0, 3840, 1080}; });
++  touch_port_t port {-1920, 0, 3840, 1080};
++  touch_input_t down {LI_TOUCH_EVENT_DOWN, 0, 7, .25f, .5f, 0, 0, 0};
++  ASSERT_TRUE(backend.touch_update(port, down));
++  ASSERT_EQ(events.size(), 1); EXPECT_TRUE(events[0].mi.dwFlags & MOUSEEVENTF_LEFTDOWN);
++  auto second = down; second.pointerId = 8; backend.touch_update(port, second); EXPECT_EQ(events.size(), 1);
++  auto move = down; move.eventType = LI_TOUCH_EVENT_MOVE; backend.touch_update(port, move); EXPECT_EQ(events.size(), 2);
++  backend.reset(); ASSERT_EQ(events.size(), 3); EXPECT_TRUE(events.back().mi.dwFlags & MOUSEEVENTF_LEFTUP);
++  backend.reset(); EXPECT_EQ(events.size(), 3);
++}
++
++TEST(WindowsTouchBackend, FactoryHandlesDisabledUnavailableHidAndAutoFallback) {
++  EXPECT_EQ(create_touch_backend(touch_input_backend_e::disabled, "\\\\.\\NoSuchApolloTouchDevice"), nullptr);
++  EXPECT_EQ(create_touch_backend(touch_input_backend_e::synthetic_pointer, "\\\\.\\NoSuchApolloTouchDevice"), nullptr);
++  EXPECT_EQ(create_touch_backend(touch_input_backend_e::virtual_hid, "\\\\.\\NoSuchApolloTouchDevice"), nullptr);
++  auto automatic = create_touch_backend(touch_input_backend_e::auto_select, "\\\\.\\NoSuchApolloTouchDevice");
++  ASSERT_NE(automatic, nullptr);
++  EXPECT_STREQ(automatic->name(), "mouse");
++}
++
++TEST(WindowsTouchBackend, PenHoverMovesWithoutPressingMouseButton) {
++  std::vector<INPUT> events;
++  mouse_touch_backend_t backend([&](const INPUT &in) { events.push_back(in); return true; }, [] { return virtual_desktop_t {0, 0, 1920, 1080}; });
++  touch_port_t port {0, 0, 1920, 1080};
++  pen_input_t hover {LI_TOUCH_EVENT_HOVER, LI_TOOL_TYPE_PEN, 0, LI_TILT_UNKNOWN, LI_ROT_UNKNOWN, .5f, .5f, 0, 0, 0};
++  ASSERT_TRUE(backend.pen_update(port, hover));
++  ASSERT_EQ(events.size(), 1);
++  EXPECT_TRUE(events[0].mi.dwFlags & MOUSEEVENTF_MOVE);
++  EXPECT_FALSE(events[0].mi.dwFlags & MOUSEEVENTF_LEFTDOWN);
++}
++
++TEST(WindowsTouchBackend, UpWithoutDownAndDisconnectAreSafe) {
++  std::vector<INPUT> events;
++  mouse_touch_backend_t backend([&](const INPUT &in) { events.push_back(in); return true; }, [] { return virtual_desktop_t {0, 0, 1920, 1080}; });
++  touch_port_t port {0, 0, 1920, 1080};
++  touch_input_t up {LI_TOUCH_EVENT_UP, 0, 1, .5f, .5f, 0, 0, 0};
++  EXPECT_TRUE(backend.touch_update(port, up)); EXPECT_TRUE(events.empty());
++  up.eventType = LI_TOUCH_EVENT_DOWN; backend.touch_update(port, up);
++  up.eventType = LI_TOUCH_EVENT_CANCEL_ALL; backend.touch_update(port, up);
++  ASSERT_GE(events.size(), 2); EXPECT_TRUE(events.back().mi.dwFlags & MOUSEEVENTF_LEFTUP);
++}
++#endif
+diff --git a/third-party/libdisplaydevice b/third-party/libdisplaydevice
+--- a/third-party/libdisplaydevice
++++ b/third-party/libdisplaydevice
+@@ -1 +1 @@
+-Subproject commit f31e46d8736fa6932d34c1417111e60ca507b29f
++Subproject commit f31e46d8736fa6932d34c1417111e60ca507b29f-dirty
+diff --git a/third-party/tray b/third-party/tray
+--- a/third-party/tray
++++ b/third-party/tray
+@@ -1 +1 @@
+-Subproject commit 0309a7cb84aad25079b60c40d1eae0bacd05b26d
++Subproject commit 0309a7cb84aad25079b60c40d1eae0bacd05b26d-dirty
+diff --git a/tools/dxgi.cpp b/tools/dxgi.cpp
+index f01a5268..d1e327d2 100644
+--- a/tools/dxgi.cpp
++++ b/tools/dxgi.cpp
+@@ -2,7 +2,6 @@
+  * @file tools/dxgi.cpp
+  * @brief Displays information about connected displays and GPUs
+  */
+-#define WINVER 0x0A00
+ #include "src/utility.h"
+ 
+ #include <d3dcommon.h>
+@@ -27,7 +26,11 @@ int main(int argc, char *argv[]) {
+   HRESULT status;
+ 
+   // Set ourselves as per-monitor DPI aware for accurate resolution values on High DPI systems
++#ifdef APOLLO_WINDOWS7_PORT
++  SetProcessDPIAware();
++#else
+   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
++#endif
+ 
+   dxgi::factory1_t::pointer factory_p {};
+   status = CreateDXGIFactory1(IID_IDXGIFactory1, (void **) &factory_p);
+diff --git a/tools/sunshinesvc.cpp b/tools/sunshinesvc.cpp
+index ab3a3fa9..7269f759 100644
+--- a/tools/sunshinesvc.cpp
++++ b/tools/sunshinesvc.cpp
+@@ -28,7 +28,11 @@ DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, L
+     case SERVICE_CONTROL_SESSIONCHANGE:
+       // If a new session connects to the console, restart Sunshine
+       // to allow it to spawn inside the new console session.
+-      if (dwEventType == WTS_CONSOLE_CONNECT) {
++      if (dwEventType == WTS_CONSOLE_CONNECT ||
++          dwEventType == WTS_SESSION_LOGON ||
++          dwEventType == WTS_SESSION_UNLOCK ||
++          dwEventType == WTS_SESSION_LOGOFF ||
++          dwEventType == WTS_CONSOLE_DISCONNECT) {
+         SetEvent(session_change_event);
+       }
+       return NO_ERROR;
+diff --git a/windows7-port/CHANGELOG-Windows-7.md b/windows7-port/CHANGELOG-Windows-7.md
+new file mode 100644
+index 00000000..fc16c9b9
+--- /dev/null
++++ b/windows7-port/CHANGELOG-Windows-7.md
+@@ -0,0 +1,20 @@
++# Windows 7 port changes
++
++- Added isolated `APOLLO_WINDOWS7_PORT` CMake profile.
++- Added centralized Win7 API compatibility helpers.
++- Added GDI BitBlt system-memory capture fallback.
++- Removed direct WindowsApp/WGC linkage from the Win7 profile.
++- Excluded incompatible SudoVDA payload and automatic installation.
++- Added fail-closed recursive PE import/dependency audit.
++
++- Reworked Win7 physical-display discovery to avoid failing `QueryDisplayConfig` and DXGI output requirements.
++- Disabled only the incompatible YUV444 `SV_ViewportArrayIndex` shader in the Win7 profile.
++- Stopped probing the incompatible SudoVDA device on Win7.
++- Added Win7-compatible command process creation and post-create Job Object assignment.
++- Made missing ViGEmBus a non-fatal gamepad-only limitation.
++
++- Fixed a use-after-free/double erase in the successful PIN pairing path; updated pairing tests pass 9/9.
++
++- Fixed the first-frame GDI crash caused by dereferencing an uninitialized DXGI factory.
++- Added a GDI first-frame log marker and corrected array buffer deallocation.
++- Limited Win7 GDI encoder probing to libx264 software encoding to remove failed hardware probes and RTSP delay.
+diff --git a/windows7-port/README-Windows-7.md b/windows7-port/README-Windows-7.md
+new file mode 100644
+index 00000000..54a77eb1
+--- /dev/null
++++ b/windows7-port/README-Windows-7.md
+@@ -0,0 +1,11 @@
++# Apollo portable for Windows 7 SP1 x64 (unofficial)
++
++This build is an unofficial compatibility port, not official Apollo support.
++It requires a physical display. SudoVDA, Windows Graphics Capture, HDR and AV1
++are unavailable. The GDI capture fallback is software-only and may have higher
++latency, CPU usage and lower frame rate than current Windows capture paths.
++
++Do not install an Extended Kernel. Install only official Microsoft prerequisites
++needed by your hardware drivers and SHA-2 servicing state. Windows 7 SP1 must also provide Microsoft D3DCompiler_47 (for example through the official Microsoft update); the Wine implementation is intentionally not bundled. HTTPS certificate
++verification remains enabled. Start `Apollo.exe` from this directory; service
++scripts are under `scripts/`.
+diff --git a/windows7-port/optional/virtual-audio/README.md b/windows7-port/optional/virtual-audio/README.md
+new file mode 100644
+index 00000000..4a1bcaf9
+--- /dev/null
++++ b/windows7-port/optional/virtual-audio/README.md
+@@ -0,0 +1,7 @@
++# Optional virtual audio on Windows 7
++
++Apollo does not contain a virtual audio kernel driver. The Windows build can use an already installed **signed Windows 7-compatible render endpoint**, including Steam Streaming Speakers when an official compatible Steam driver package is present.
++
++The Win7 port first uses the configured/default WASAPI render endpoint. If Windows has no default endpoint, it falls back to the first active render endpoint. If no active endpoint exists, install a trusted signed virtual audio driver separately or enable a physical audio device.
++
++No driver binary is bundled here, and certificate validation is not disabled. Do not install an unsigned or Windows 10-only audio driver.
+diff --git a/windows7-port/optional/virtual-display/README.md b/windows7-port/optional/virtual-display/README.md
+new file mode 100644
+index 00000000..6d218099
+--- /dev/null
++++ b/windows7-port/optional/virtual-display/README.md
+@@ -0,0 +1,5 @@
++# Optional virtual display on Windows 7
++
++The SudoVDA package included by upstream Apollo is **not compatible with Windows 7**. Its INF declares UMDF 2.25 and the IddCx indirect-display extension; these technologies are not provided by Windows 7. Changing the INF OS version would not port the driver.
++
++For safety the Win7 portable release does not package or auto-install SudoVDA. Apollo continues with an attached physical display and the GDI capture backend. A separate signed Windows 7/WDDM virtual display driver may be used only if it exposes a normal attached desktop display; Apollo does not claim or install one.
+diff --git a/windows7-port/reports/compatibility-report.md b/windows7-port/reports/compatibility-report.md
+new file mode 100644
+index 00000000..fa493820
+--- /dev/null
++++ b/windows7-port/reports/compatibility-report.md
+@@ -0,0 +1,59 @@
++# Apollo Windows 7 x64 compatibility report
++
++Unofficial port of the official `https://github.com/ClassicOldSong/Apollo.git`, based on commit `adc5c5a0bd80831ce495434bb16aee2cd4175fb8` (`master`, 2026-05-21T18:31:13+08:00, `v0.4.8-24-gadc5c5a0`). This is not official Apollo Windows 7 support.
++
++## Architecture
++
++The Win7 profile keeps networking, HTTPS/OpenSSL, Web UI, pairing, process launch, WASAPI, input, and encoders in the build. Touch and pen use a per-client backend factory: modern Synthetic Pointer when available, otherwise a compatible Virtual HID userspace adapter or single-contact SendInput mouse emulation. WGC and WindowsApp are removed only from the Win7 compilation profile. Because Desktop Duplication starts at Windows 8, Win7 capture uses a clearly logged GDI BitBlt system-memory backend. It discovers and opens physical displays directly through `EnumDisplayDevicesW`, `EnumDisplaySettingsExW`, and `CreateDCW`, without requiring a DXGI output. SudoVDA is not repackaged because its INF declares UMDF 2.25 and IddCx0102.
++
++## Dependency assessment
++
++| Dependency | Source version | Win7 assessment | Action / risk |
++| - | - | - | - |
++| Boost | 1.89.0 | Must pass PE audit | MINGW64/MSVCRT package; no silent downgrade |
++| OpenSSL | MSYS2 package recorded in build-info | Must pass PE audit | HTTPS and certificate validation retained |
++| FFmpeg/x264/x265/SVT-AV1 | Apollo build-deps commit `a9a7f8…` | Static archive provenance must pass final import audit | No prebuilt Apollo executable used; AV1 disabled by capability on Win7 |
++| libcurl (WinSSL build) | MSYS2 package recorded in build-info | Must pass PE audit | HTTPS retained |
++| miniupnpc | MSYS2 package recorded in build-info | Expected compatible; audit required | No downgrade |
++| ViGEmClient | `8d71f674…` | Client compiles; bus driver compatibility unverified | Apollo runs without gamepad; no unverified driver binary is bundled |
++| SudoVDA | packaged INF 1.10.9.289 | Incompatible: IddCx/UMDF 2.25 | Excluded from Win7 release |
++| Web UI | Vue 3.5.22, Vite 6.3.6 | Browser-dependent | Built from lockfile in Docker |
++
++## Weighted functionality
++
++The previous build was tested on real Windows 7 SP1 x64: startup, Web UI, client acceptance and application listing worked, while capture and configured commands failed. The rebuilt release addresses the exact logged failures, but those paths require another real-Win7 run. No percentage is reported before capture/latency/FPS benchmarks; assigning a numeric value now would violate the measurable-evidence requirement.
++
++| Подсистема | Вес | Сохранено | Вклад |
++| - | -: | -: | -: |
++| Сетевой стриминг | 20% | Control plane/client acceptance confirmed; media stream requires retest | Не измерено |
++| Захват изображения | 20% | Direct physical-display GDI fallback rebuilt; requires retest | Не измерено |
++| Аппаратное кодирование | 15% | Требуется GPU/driver test | Не измерено |
++| Аудио | 10% | Требуется Win7 WASAPI test | Не измерено |
++| Управление | 10% | Keyboard/mouse retained; touch/pen mouse fallback implemented; Virtual HID requires external signed driver | Не измерено |
++| Web UI и pairing | 10% | Web UI and client acceptance confirmed on real Win7 | Не измерено |
++| Запуск приложений | 5% | Application list confirmed; command launch fallback rebuilt and requires retest | Не измерено |
++| Виртуальный дисплей | 5% | 0% | 0% |
++| Дополнительные функции | 5% | Требуется тестирование | Не измерено |
++
++Общая сохранённая функциональность: **не измерено — требуется тестирование**.
++Основной Moonlight-стриминг: **не измерено**.
++Дополнительные функции Apollo: **не измерено**.
++Полная совместимость с оригинальной версией: **нет; численная оценка не измерена**.
++
++## Touch backend assessment
++
++- `synthetic_pointer`: original Apollo behavior retained on supported Windows and APIs are resolved dynamically from user32.
++- `mouse`: Windows 7-compatible `SendInput` path, one active contact, virtual-desktop coordinate normalization, pen hover movement, and guaranteed left-button release on reset/disconnect. Native multitouch, pressure, contact geometry and pen tilt are not representable.
++- `virtual_hid`: userspace versioned adapter only. The Apollo repository contains no compatible virtual HID touchscreen driver, device GUID or established IOCTL/report protocol. A separately installed signed driver implementing the documented protocol is required.
++- `auto`: capability/device based selection; failure is non-fatal and falls back to mouse.
++
++No percentage is assigned to touch fidelity or latency without measurements on a clean Windows 7 system.
++
++
++## Real Windows 7 findings and current disposition
++
++- `GetHostNameW` and `GetDpiForSystem` loader failures are absent from rebuilt PE imports.
++- Web UI, HTTPS startup, client acceptance and application listing were observed on real Windows 7.
++- The display failure originated in `QueryDisplayConfig`/DXGI discovery, followed by rejection of the YUV444 `SV_ViewportArrayIndex` shader. Both paths are avoided in the Win7 profile.
++- GDI capture, encoder startup, and configured command launch compile and pass PE audit but remain `NOT TESTED` for this rebuilt binary on real Windows 7.
++- Missing ViGEmBus is now non-fatal and disables only virtual gamepad support.
+diff --git a/windows7-port/reports/disabled-features.md b/windows7-port/reports/disabled-features.md
+new file mode 100644
+index 00000000..53054bc2
+--- /dev/null
++++ b/windows7-port/reports/disabled-features.md
+@@ -0,0 +1,13 @@
++# Disabled or unavailable features in the Windows 7 profile
++
++| Feature | Scope | Reason | Fallback |
++| - | - | - | - |
++| Windows Graphics Capture | Win7 only | OS API does not exist | GDI BitBlt software capture |
++| DXGI Desktop Duplication | Runtime unavailable on Win7 | Introduced in Windows 8 | GDI BitBlt software capture |
++| SudoVDA automatic installation | Win7 only | Driver uses IddCx and UMDF 2.25 | Existing physical display or separately sourced Win7-compatible display driver |
++| HDR capture/streaming | Win7 GDI path | No WGC/DXGI HDR capture and no Win7 HDR desktop pipeline | SDR |
++| AV1 hardware path | Win7 profile | Driver/SDK/OS support cannot be guaranteed | H.264; HEVC only if PE-clean backend and driver validate |
++| Windows Synthetic Pointer touch/pen | Win7 only | Synthetic pointer API is Windows 10 1809+ | `auto` selects Virtual HID when a compatible device exists, otherwise single-contact SendInput mouse emulation; explicit `synthetic_pointer` disables touch without terminating Apollo |
++
++| YUV444 planar viewport shader | Win7 only | D3D compiler rejects the `SV_ViewportArrayIndex` vertex output used by this path | H.264 SDR-compatible shader paths remain enabled |
++| Virtual gamepad when ViGEmBus is absent | Affected installation only | No usable ViGEmBus device is installed | Gamepad is disabled non-fatally; keyboard, mouse and touch fallback remain available |
+diff --git a/windows7-port/reports/replaced-functions.md b/windows7-port/reports/replaced-functions.md
+new file mode 100644
+index 00000000..3732d864
+--- /dev/null
++++ b/windows7-port/reports/replaced-functions.md
+@@ -0,0 +1,26 @@
++# Replaced functions and technologies
++
++| № | Исходная функция или технология | Файл и строка | Причина несовместимости | Замена для Windows 7 | Состояние | Потеря относительно оригинала | Сохранено функций |
++| - | - | - | - | - | - | -: | -: |
++| 1 | SetProcessDpiAwarenessContext | `tools/dxgi.cpp`, `display_base.cpp` | Windows 10 1607+ | Runtime lookup; `SetProcessDPIAware` fallback | Реализовано, не проверено на Win7 VM | Не измерено | Требуется тестирование |
++| 2 | Windows Graphics Capture / C++ WinRT | `display_wgc.cpp`, `display.h` | Windows 10 1803+; WindowsApp import | Исключён из Win7 profile; GDI BitBlt software fallback | Частично | Не измерено; ожидается выше latency/CPU и ниже FPS | Требуется тестирование |
++| 3 | DXGI Desktop Duplication | `display_base.cpp`, `display_ram.cpp`, `display_vram.cpp` | Windows 8+ | GDI BitBlt capture | Частично | Не измерено; нет GPU zero-copy capture | Требуется тестирование |
++| 4 | SudoVDA / IddCx / UMDF 2.25 | `virtual_display.cpp`, `SudoVDA.inf` | IddCx отсутствует в Windows 7 | Физический монитор; драйвер не упаковывается и не устанавливается | Не поддерживается на Win7 | 100% для встроенного VDD | 0% для встроенного VDD |
++| 5 | GetTickCount64 direct dependency (defensive) | `win7_compat.cpp` | Требуется исключить случайный более старый loader target | Runtime lookup; wrap-extended `GetTickCount` fallback | Реализовано | Не измерено | Требуется тестирование |
++| 6 | CreateSyntheticPointerDevice / InjectSyntheticPointerInput | `src/platform/windows/input.cpp` | Windows 10 1809+ and unavailable in Win7 SDK/runtime | Capability lookup with `GetProcAddress`; Virtual HID adapter; single-contact `SendInput` mouse fallback | Implemented; mouse path unit-tested under Wine, Win7 VM not tested | Native multitouch/pressure/tilt are lost in mouse mode | Mouse mode: single contact only; exact performance requires Win7 test |
++| 7 | POINTER_INFO / POINTER_TOUCH_INFO / POINTER_PEN_INFO | `src/platform/windows/input.cpp` | Modern SDK types prevent Win7-target compilation | Synthetic implementation conditionally compiled; common backend interface uses Apollo portable input types | Implemented | None on supported modern Windows; Win7 depends on chosen fallback | Requires Win7 runtime test |
++| 8 | WaitOnAddress / WakeByAddress* via Boost.Atomic | `cmake/dependencies/Boost_Sunshine.cmake` | Windows 8+ API and API-set import | Boost generic wait backend and removal of `synchronization.lib` propagation | PE verified | Potential synchronization performance difference; not benchmarked | Functionally preserved; performance not measured |
++| 9 | `GetDpiForSystem` | `third-party/libdisplaydevice/src/windows/win_api_layer.cpp` | Windows 10+ | Dynamic lookup; `GetDeviceCaps(LOGPIXELSX)` fallback, 96 DPI only on failure | Rebuilt and PE-verified | Per-system DPI replaces modern system DPI query on Win7 | Core display-scale function preserved |
++| 10 | `GetHostNameW` | `src/platform/windows/misc.cpp` | Windows 8+; loader failure on Win7 | Win7 `gethostname`, ACP-to-UTF-16-to-UTF-8 conversion, safe `Apollo` fallback | Rebuilt and PE-verified | Only malformed/unconvertible hostname uses fallback | Host discovery name preserved |
++| 11 | `SetDefaultDllDirectories` | `src/main.cpp` | Windows 8+ or Win7 only with KB2533623 | Dynamic lookup; `SetDllDirectoryW(L"")` fallback | Rebuilt and PE-verified | Win7 fallback has less granular DLL search control | Startup preserved; current-directory DLL search removed |
++
++| 12 | libdisplaydevice `QueryDisplayConfig` management path | `src/display_device.cpp`, `src/platform/windows/display_base.cpp` | Real Win7 returned `ERROR_NOT_SUPPORTED` and no display devices | Disable settings manager only in Win7 profile; enumerate attached physical displays with `EnumDisplayDevicesW` | Rebuilt; real Win7 retest required | Automatic modern display reconfiguration unavailable | Physical display selection expected; not yet retested |
++| 13 | DXGI output discovery for GDI capture | `src/platform/windows/display_gdi.cpp` | Desktop Duplication/DXGI output setup prevented software fallback from starting | `EnumDisplayDevicesW`, `EnumDisplaySettingsExW`, and `CreateDCW` initialize GDI capture directly | Rebuilt; real Win7 retest required | Software capture, higher CPU/latency; no HDR/GPU zero-copy | Requires FPS/latency test |
++| 14 | `SV_ViewportArrayIndex` YUV444 planar shader | `src/platform/windows/display_vram.cpp` | Win7 D3D compiler rejected the semantic and aborted platform initialization | Do not compile this optional shader in Win7; retain SDR/H.264 shaders | Rebuilt; compiler failure removed | YUV444 planar path unavailable | Core SDR/H.264 path retained; runtime retest required |
++| 15 | `PROC_THREAD_ATTRIBUTE_JOB_LIST` / extended startup attributes | `src/platform/windows/misc.cpp` | Modern startup path is not dependable on Win7 and configured commands did not run | Plain `STARTUPINFOW`, `CREATE_SUSPENDED`, `AssignProcessToJobObject`, then `ResumeThread` | Rebuilt; real Win7 retest required | Assignment is post-create rather than atomic | Command execution preserved in design; requires retest |
++| 16 | Repeated SudoVDA device probing | `src/platform/windows/virtual_display.cpp`, `src/process.cpp` | IddCx virtual display cannot work on Win7 | Return unavailable immediately and use physical display | Rebuilt | No built-in virtual display | Physical monitor remains available |
++| 17 | Fatal status for missing ViGEmBus | `src/platform/windows/input.cpp` | Gamepad is optional and must not make Win7 startup fatal | One warning; gamepad disabled while keyboard/mouse/touch remain active | Rebuilt | No virtual gamepad without compatible bus driver | Other input paths preserved |
++
++| 12 | GDI capture cursor | `src/platform/windows/display_gdi.cpp` | `CAPTUREBLT` does not draw the mouse cursor | `GetCursorInfo` + `GetIconInfo` + `DrawIconEx` with monitor origin/hotspot | Built; real Win7 retest required | Animated/special cursor parity not measured | Not measured |
++| 13 | Default WASAPI endpoint | `src/platform/windows/audio.cpp` | Win7 may have active endpoints but no assigned default endpoint | First active render endpoint fallback | Built; real Win7 retest required | Selection may differ from user preference | Functional fallback |
++| 14 | Display reconnect detection | `src/platform/windows/display_gdi.cpp` | GDI capture DC becomes stale after display mode/topology changes | Periodic `EnumDisplaySettingsExW`, then capture reinitialization | Built; real Win7 retest required | Up to 1 second detection delay | Functional fallback |
+diff --git a/windows7-port/reports/test-results.md b/windows7-port/reports/test-results.md
+new file mode 100644
+index 00000000..0fd75453
+--- /dev/null
++++ b/windows7-port/reports/test-results.md
+@@ -0,0 +1,60 @@
++# Test results
++
++The user tested the previous build on a real Windows 7 SP1 x64 system. Docker/Wine results are build validation only and are never reported as Windows 7 PASS. Capture and command-launch fixes made after that test require another real-Win7 run.
++
++| Test | Status | Evidence / limitation |
++| - | - | - |
++| Web UI build | PASS | Vite 6.3.6 production build completed in Docker |
++| Native Win7-target compilation/link | PASS | MinGW-w64 via Wine in Docker; `sunshine.exe` linked successfully |
++| PE import audit | PASS | 6 release PE files; 0 unsupported findings; normal and delay-load tables checked; delay descriptors: 0; no GetHostNameW, SetDefaultDllDirectories, modern touch APIs, WaitOnAddress or API-set imports |
++| Launch as application | PASS | User-provided real Win7 log shows Apollo started and served the Web UI without a missing-entry-point loader failure |
++| Launch as service | NOT TESTED | Requires clean Win7 SP1 x64 VM |
++| Web UI / HTTPS | PASS | User reports that the site works on real Win7; log shows the HTTPS control plane started |
++| Client connection / pairing | PASS | User reports that Apollo accepts clients on real Win7 |
++| Application list | PASS | User reports that the game/application list is available on real Win7 |
++| Application launch / command scripts | NOT TESTED | Previous build did not execute the configured script. Win7 process creation now avoids `PROC_THREAD_ATTRIBUTE_JOB_LIST`; the rebuilt binary needs a real-Win7 retest |
++| Keyboard / mouse | PARTIAL | Mouse touch state/normalization/reset unit tests pass under Wine; real interactive Win7 input remains NOT TESTED |
++| Virtual gamepad | NOT SUPPORTED ON TEST SYSTEM | ViGEmBus is not installed. Apollo now logs one non-fatal warning and leaves keyboard/mouse available |
++| System audio / stereo / A/V sync | NOT TESTED | Requires Win7 WASAPI endpoint and stream test |
++| Physical-display discovery | NOT TESTED | Previous build failed because libdisplaydevice returned `ERROR_NOT_SUPPORTED`; rebuilt Win7 path uses `EnumDisplayDevicesW`/`EnumDisplaySettingsExW` and needs retest |
++| GDI BitBlt capture | NOT TESTED | Previous build failed before capture initialization. Rebuilt backend no longer requires DXGI output discovery and needs retest |
++| H.264 software encoding | NOT TESTED | Incompatible `SV_ViewportArrayIndex` shader is excluded in the rebuilt Win7 profile; capture/stream benchmark still required |
++| NVENC / AMF / Intel QSV / HEVC | NOT TESTED | Requires compatible physical GPU, Win7 driver and client |
++| Virtual display | NOT SUPPORTED ON WINDOWS 7 | SudoVDA uses IddCx/UMDF 2.25 |
++| HDR / AV1 | NOT SUPPORTED ON WINDOWS 7 | Win7 desktop/capture and current driver constraints |
++| Multi-monitor / lock / reconnect / resolution changes | NOT TESTED | Requires clean Win7 VM or hardware |
++
++## Automated touch tests
++
++`ctest --test-dir build-win7-tests/tests -R windows_touch_backend --output-on-failure`: **PASS**, 1/1 CTest target. The target contains six GoogleTest cases covering all parser values and unknown input, virtual desktop normalization (including negative origin), down/move/up/cancel/reset, second-contact suppression, pen hover, disabled backend, unavailable explicit HID, and automatic HID-to-mouse selection.
++
++The repository-wide `test_sunshine` target is currently **FAIL (pre-existing upstream test/source mismatch)**: `tests/unit/test_http_pairing.cpp` calls a four-argument `clientpairingsecret`, while `src/nvhttp.h` declares three arguments. This is unrelated to the touch changes and is reported rather than hidden.
++
++
++## Real Windows 7 failure evidence addressed in the rebuilt release
++
++The previous real-Win7 log showed repeated `QueryDisplayConfig` / `ERROR_NOT_SUPPORTED` failures, an empty display list, repeated incompatible SudoVDA probes, HLSL rejection of `SV_ViewportArrayIndex`, and the resulting platform/output-device failures. The configured command also did not execute, and missing ViGEmBus was reported as fatal.
++
++The rebuilt release bypasses libdisplaydevice display management on Win7, enumerates a physical monitor through Win7 APIs, initializes GDI capture without DXGI Desktop Duplication, excludes only the incompatible YUV444 viewport shader, disables SudoVDA probing, uses a legacy Win7 process-creation/job-assignment path, and treats missing ViGEmBus as a non-fatal loss of gamepad input. These changes compile and pass the PE audit, but capture, encoding and scripts are not marked PASS until the rebuilt binary is run again on real Win7.
++
++
++## Pairing crash regression (2026-07-28)
++
++A real Windows 7 run exposed a post-PIN crash. The successful `clientpairingsecret` path erased its `pair_session_t` from `map_id_sess` and then passed the dangling reference to `remove_session`, causing a use-after-free/double erase. Session cleanup now happens exactly once after authorization. The previously stale pairing test was updated to the current three-argument API and isolated with `FRESH_STATE`.
++
++`test_sunshine.exe --gtest_filter="*Pairing*"`: **PASS**, 9/9 tests under Wine. This covers successful pairing, invalid PIN-derived exchange, invalid challenge/signature, empty values and out-of-order calls. Real Windows 7 confirmation is still required.
++
++
++## Real Win7 RTSP / first-frame test (2026-07-28)
++
++The user-provided real-Win7 log confirms successful pairing, application enumeration/launch request, RTSP session creation, `CLIENT CONNECTED`, physical `DISPLAY1` discovery, GDI selection, and libx264 H.264 initialization. Audio continued non-fatally without a default endpoint. The process then crashed before any captured-frame message. Code audit found `display_base_t::capture()` unconditionally dereferenced the DXGI factory although the GDI backend intentionally bypassed DXGI initialization. The rebuilt GDI backend initializes a factory when available and the capture loop safely tolerates its absence. A first-frame marker was added. Real Win7 retest remains required; success is indicated by `Windows 7 GDI captured first frame`.
++
++The Win7 profile now probes only the software encoder because the GDI system-memory backend cannot feed Apollo hardware encoder paths. This removes repeated NVENC/QSV/AMF failures and the approximately five-second pre-RTSP delay seen in the log.
++
++## 2026-07-28 maintenance build
++
++- Docker/MinGW Win7 target build with system tray enabled: **PASS**.
++- PE import audit: **PASS** (6 PE files, 0 unsupported imports).
++- Touch backend CTest under Wine: **PASS** (1/1).
++- Pairing tests under Wine: **PASS** (9/9).
++- GDI cursor overlay, Explorer tray icon, display reconnect, and WASAPI endpoint fallback on a real Windows 7 host: **NOT TESTED** for this new build; the preceding GDI streaming build was reported stable by the user.

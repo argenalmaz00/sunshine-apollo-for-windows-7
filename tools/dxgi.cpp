@@ -2,7 +2,6 @@
  * @file tools/dxgi.cpp
  * @brief Displays information about connected displays and GPUs
  */
-#define WINVER 0x0A00
 #include "src/utility.h"
 
 #include <d3dcommon.h>
@@ -27,7 +26,11 @@ int main(int argc, char *argv[]) {
   HRESULT status;
 
   // Set ourselves as per-monitor DPI aware for accurate resolution values on High DPI systems
+#ifdef APOLLO_WINDOWS7_PORT
+  SetProcessDPIAware();
+#else
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#endif
 
   dxgi::factory1_t::pointer factory_p {};
   status = CreateDXGIFactory1(IID_IDXGIFactory1, (void **) &factory_p);

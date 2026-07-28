@@ -5,6 +5,7 @@
 #include <initguid.h>
 #include <combaseapi.h>
 #include <thread>
+#include <mutex>
 
 #include <wrl/client.h>
 #include <dxgi.h>
@@ -12,6 +13,7 @@
 #include <physicalmonitorenumerationapi.h>
 #include <dxgi1_6.h>
 
+#include "src/logging.h"
 #include "virtual_display.h"
 
 using namespace SUDOVDA;
@@ -560,6 +562,11 @@ void closeVDisplayDevice() {
 }
 
 DRIVER_STATUS openVDisplayDevice() {
+#ifdef APOLLO_WINDOWS7_PORT
+	static std::once_flag warning_once;
+	std::call_once(warning_once, []() { BOOST_LOG(warning) << "Virtual display is unavailable on Windows 7; using an existing physical display."; });
+	return DRIVER_STATUS::FAILED;
+#endif
 	uint32_t retryInterval = 20;
 	while (true) {
 		SUDOVDA_DRIVER_HANDLE = OpenDevice(&SUVDA_INTERFACE_GUID);
