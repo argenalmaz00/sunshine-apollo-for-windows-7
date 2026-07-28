@@ -707,6 +707,117 @@ index 00000000..a606e21a
 +
 +Every client connection owns its backend state. Destruction and disconnect call
 +`reset()`, which releases an emulated left mouse button or all HID contacts.
+diff --git a/src/audio.cpp b/src/audio.cpp
+index 18cf7f05..427cc11b 100644
+--- a/src/audio.cpp
++++ b/src/audio.cpp
+@@ -83,9 +83,10 @@ namespace audio {
+     },
+   };
+ 
+-  void encodeThread(sample_queue_t samples, config_t config, void *channel_data) {
++  void encodeThread(sample_queue_t samples, config_t config, void *channel_data, const std::shared_ptr<std::atomic_bool> &failed) {
+     auto packets = mail::man->queue<packet_t>(mail::audio_packets);
+-    auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
++    try {
++      auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
+     if (config.flags[config_t::CUSTOM_SURROUND_PARAMS]) {
+       apply_surround_params(stream, config.customStreamParams);
+     }
+@@ -117,14 +118,27 @@ namespace audio {
+       int bytes = opus_multistream_encode_float(opus.get(), sample->data(), frame_size, std::begin(packet), packet.size());
+       if (bytes < 0) {
+         BOOST_LOG(error) << "Couldn't encode audio: "sv << opus_strerror(bytes);
++        failed->store(true, std::memory_order_release);
++        samples->stop();
+         packets->stop();
+-
+         return;
+       }
+ 
+       packet.fake_resize(bytes);
+       packets->raise(channel_data, std::move(packet));
+     }
++    } catch (const std::exception &exception) {
++      BOOST_LOG(::error) << "Audio encoder exception was contained; terminating only the affected session: "
++                         << exception.what();
++      failed->store(true, std::memory_order_release);
++      samples->stop();
++      packets->stop();
++    } catch (...) {
++      BOOST_LOG(::error) << "Unknown audio encoder exception was contained; terminating only the affected session.";
++      failed->store(true, std::memory_order_release);
++      samples->stop();
++      packets->stop();
++    }
+   }
+ 
+   void capture(safe::mail_t mail, config_t config, void *channel_data) {
+@@ -208,7 +222,8 @@ namespace audio {
+     platf::adjust_thread_priority(platf::thread_priority_e::critical);
+ 
+     auto samples = std::make_shared<sample_queue_t::element_type>(30);
+-    std::thread thread {encodeThread, samples, config, channel_data};
++    auto encoder_failed = std::make_shared<std::atomic_bool>(false);
++    std::thread thread {encodeThread, samples, config, channel_data, encoder_failed};
+ 
+     auto fg = util::fail_guard([&]() {
+       samples->stop();
+@@ -223,7 +238,27 @@ namespace audio {
+       std::vector<float> sample_buffer;
+       sample_buffer.resize(samples_per_frame);
+ 
+-      auto status = mic->sample(sample_buffer);
++      platf::capture_e status;
++      try {
++        status = mic->sample(sample_buffer);
++      } catch (const std::exception &exception) {
++        BOOST_LOG(::error) << "Audio capture exception was contained; terminating only the affected session: "
++                         << exception.what();
++        samples->stop();
++        if (thread.joinable()) {
++          thread.join();
++        }
++        fg.disable();
++        return;
++      } catch (...) {
++        BOOST_LOG(::error) << "Unknown audio capture exception was contained; terminating only the affected session.";
++        samples->stop();
++        if (thread.joinable()) {
++          thread.join();
++        }
++        fg.disable();
++        return;
++      }
+       switch (status) {
+         case platf::capture_e::ok:
+           break;
+@@ -243,9 +278,25 @@ namespace audio {
+ 
+           continue;
+         default:
++          BOOST_LOG(::error) << "Audio capture failed; terminating only the affected session while Apollo remains running.";
++          samples->stop();
++          if (thread.joinable()) {
++            thread.join();
++          }
++          fg.disable();
+           return;
+       }
+ 
++      if (encoder_failed->load(std::memory_order_acquire)) {
++        BOOST_LOG(::error) << "Audio encoder stopped unexpectedly; terminating only the affected session while Apollo remains running.";
++        samples->stop();
++        if (thread.joinable()) {
++          thread.join();
++        }
++        fg.disable();
++        return;
++      }
++
+       samples->raise(std::move(sample_buffer));
+     }
+   }
 diff --git a/src/config.cpp b/src/config.cpp
 index 6892e302..39fde965 100644
 --- a/src/config.cpp
@@ -793,7 +904,7 @@ index ef5f6fe8..fab06668 100644
      } else {
        tree.put("root.paired", 0);
 diff --git a/src/platform/windows/audio.cpp b/src/platform/windows/audio.cpp
-index 69a0b2ff..5f17fd4f 100644
+index 69a0b2ff..484b2afa 100644
 --- a/src/platform/windows/audio.cpp
 +++ b/src/platform/windows/audio.cpp
 @@ -218,6 +218,7 @@ namespace platf::audio {
@@ -899,17 +1010,33 @@ index 69a0b2ff..5f17fd4f 100644
      }
  
      return device;
-@@ -429,6 +480,42 @@ namespace platf::audio {
+@@ -429,6 +480,64 @@ namespace platf::audio {
      capture_e sample(std::vector<float> &sample_out) override {
        auto sample_size = sample_out.size();
  
 +#ifdef APOLLO_WINDOWS7_PORT
 +      if (capture_sample_rate != output_sample_rate) {
++        if (channels <= 0 || output_sample_rate == 0 || capture_sample_rate == 0 ||
++            sample_size == 0 || sample_size % channels != 0) {
++          BOOST_LOG(error) << "Invalid Windows 7 audio resampler state; disabling stream audio safely.";
++          return capture_e::error;
++        }
++
 +        const std::size_t output_frames = sample_size / channels;
 +        const double ratio = static_cast<double>(capture_sample_rate) / output_sample_rate;
-+        const std::size_t required_frames =
++        const std::size_t interpolation_frames =
 +          static_cast<std::size_t>(resample_position + (output_frames - 1) * ratio) + 2;
++        const std::size_t consumed_frames =
++          static_cast<std::size_t>(resample_position + output_frames * ratio);
++        const std::size_t required_frames = std::max(interpolation_frames, consumed_frames);
 +        const std::size_t required_samples = required_frames * channels;
++
++        if (required_samples > sample_buf.size()) {
++          BOOST_LOG(error) << "Windows 7 audio resampler requires "sv << required_samples
++                           << " samples, but its buffer contains only "sv << sample_buf.size()
++                           << "; disabling stream audio safely."sv;
++          return capture_e::error;
++        }
 +
 +        while (static_cast<std::size_t>(sample_buf_pos - std::begin(sample_buf)) < required_samples) {
 +          auto capture_result = _fill_buffer();
@@ -930,8 +1057,14 @@ index 69a0b2ff..5f17fd4f 100644
 +        }
 +
 +        const double next_position = resample_position + output_frames * ratio;
-+        const std::size_t consumed_frames = static_cast<std::size_t>(next_position);
 +        const std::size_t consumed_samples = consumed_frames * channels;
++        const std::size_t available_samples =
++          static_cast<std::size_t>(sample_buf_pos - std::begin(sample_buf));
++        if (consumed_samples > available_samples) {
++          BOOST_LOG(error) << "Windows 7 audio resampler detected an invalid buffer position; "
++                              "disabling stream audio safely.";
++          return capture_e::error;
++        }
 +        std::move(std::begin(sample_buf) + consumed_samples, sample_buf_pos, std::begin(sample_buf));
 +        sample_buf_pos -= consumed_samples;
 +        resample_position = next_position - consumed_frames;
@@ -942,7 +1075,7 @@ index 69a0b2ff..5f17fd4f 100644
        // Refill the sample buffer if needed
        while (sample_buf_pos - std::begin(sample_buf) < sample_size) {
          auto capture_result = _fill_buffer();
-@@ -447,11 +534,11 @@ namespace platf::audio {
+@@ -447,11 +556,11 @@ namespace platf::audio {
        return capture_e::ok;
      }
  
@@ -956,7 +1089,7 @@ index 69a0b2ff..5f17fd4f 100644
          return -1;
        }
  
-@@ -478,10 +565,19 @@ namespace platf::audio {
+@@ -478,10 +587,19 @@ namespace platf::audio {
          return -1;
        }
  
@@ -978,7 +1111,7 @@ index 69a0b2ff..5f17fd4f 100644
  
        for (const auto &format : formats) {
          if (format.channel_count != channels_out) {
-@@ -491,7 +587,7 @@ namespace platf::audio {
+@@ -491,7 +609,7 @@ namespace platf::audio {
          }
  
          BOOST_LOG(debug) << "Trying audio format ["sv << format.name << ']';
@@ -987,7 +1120,7 @@ index 69a0b2ff..5f17fd4f 100644
  
          if (audio_client) {
            BOOST_LOG(debug) << "Found audio format ["sv << format.name << ']';
-@@ -507,7 +603,9 @@ namespace platf::audio {
+@@ -507,7 +625,9 @@ namespace platf::audio {
  
        REFERENCE_TIME default_latency;
        audio_client->GetDevicePeriod(&default_latency, nullptr);
@@ -998,7 +1131,7 @@ index 69a0b2ff..5f17fd4f 100644
  
        std::uint32_t frames;
        status = audio_client->GetBufferSize(&frames);
-@@ -517,8 +615,11 @@ namespace platf::audio {
+@@ -517,8 +637,11 @@ namespace platf::audio {
          return -1;
        }
  
@@ -1012,7 +1145,7 @@ index 69a0b2ff..5f17fd4f 100644
        sample_buf_pos = std::begin(sample_buf);
  
        status = audio_client->GetService(IID_IAudioCaptureClient, (void **) &audio_capture);
-@@ -528,12 +629,19 @@ namespace platf::audio {
+@@ -528,12 +651,19 @@ namespace platf::audio {
          return -1;
        }
  
@@ -1033,7 +1166,7 @@ index 69a0b2ff..5f17fd4f 100644
  
        {
          DWORD task_index = 0;
-@@ -562,12 +670,115 @@ namespace platf::audio {
+@@ -562,12 +692,115 @@ namespace platf::audio {
          audio_client->Stop();
        }
  
@@ -1149,7 +1282,7 @@ index 69a0b2ff..5f17fd4f 100644
      capture_e _fill_buffer() {
        HRESULT status;
  
-@@ -593,6 +804,29 @@ namespace platf::audio {
+@@ -593,6 +826,29 @@ namespace platf::audio {
          return capture_e::reinit;
        }
  
@@ -1179,7 +1312,7 @@ index 69a0b2ff..5f17fd4f 100644
        status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms, FALSE);
        switch (status) {
          case WAIT_OBJECT_0:
-@@ -603,7 +837,11 @@ namespace platf::audio {
+@@ -603,7 +859,11 @@ namespace platf::audio {
            BOOST_LOG(error) << "Couldn't wait for audio event: [0x"sv << util::hex(status).to_string_view() << ']';
            return capture_e::error;
        }
@@ -1191,7 +1324,7 @@ index 69a0b2ff..5f17fd4f 100644
        std::uint32_t packet_size {};
        for (
          status = audio_capture->GetNextPacketSize(&packet_size);
-@@ -642,15 +880,46 @@ namespace platf::audio {
+@@ -642,15 +902,46 @@ namespace platf::audio {
  
          if (buffer_flags & AUDCLNT_BUFFERFLAGS_SILENT) {
            std::fill_n(sample_buf_pos, n, 0);
@@ -1203,7 +1336,7 @@ index 69a0b2ff..5f17fd4f 100644
 +#ifdef APOLLO_WINDOWS7_PORT
 +          audible_packet_count++;
 +#endif
-         }
++        }
 +#ifdef APOLLO_WINDOWS7_PORT
 +        packet_count++;
 +        if (!reported_audio_packets && packet_count >= 32) {
@@ -1214,7 +1347,7 @@ index 69a0b2ff..5f17fd4f 100644
 +            BOOST_LOG(info) << "Win7 WASAPI loopback is receiving non-silent audio packets."sv;
 +          }
 +          reported_audio_packets = true;
-+        }
+         }
 +#endif
  
          sample_buf_pos += n;
@@ -1238,7 +1371,7 @@ index 69a0b2ff..5f17fd4f 100644
        if (status == AUDCLNT_E_DEVICE_INVALIDATED) {
          return capture_e::reinit;
        }
-@@ -669,11 +938,26 @@ namespace platf::audio {
+@@ -669,11 +960,26 @@ namespace platf::audio {
      device_t device;
      audio_client_t audio_client;
      audio_capture_t audio_capture;
@@ -1266,7 +1399,7 @@ index 69a0b2ff..5f17fd4f 100644
  
      util::buffer_t<float> sample_buf;
      float *sample_buf_pos;
-@@ -764,7 +1048,7 @@ namespace platf::audio {
+@@ -764,7 +1070,7 @@ namespace platf::audio {
      std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
        auto mic = std::make_unique<mic_wasapi_t>();
  
@@ -1275,7 +1408,7 @@ index 69a0b2ff..5f17fd4f 100644
          return nullptr;
        }
  
-@@ -828,6 +1112,12 @@ namespace platf::audio {
+@@ -828,6 +1134,12 @@ namespace platf::audio {
  
        auto &device_id = virtual_sink_info->first;
        auto &waveformats = virtual_sink_info->second.get().virtual_sink_waveformats;
@@ -1288,7 +1421,7 @@ index 69a0b2ff..5f17fd4f 100644
        for (const auto &waveformat : waveformats) {
          // We're using completely undocumented and unlisted API,
          // better not pass objects without copying them first.
-@@ -846,8 +1136,13 @@ namespace platf::audio {
+@@ -846,8 +1158,13 @@ namespace platf::audio {
          }
        }
  
@@ -1302,7 +1435,7 @@ index 69a0b2ff..5f17fd4f 100644
      }
  
      int set_sink(const std::string &sink) override {
-@@ -856,8 +1151,10 @@ namespace platf::audio {
+@@ -856,8 +1173,10 @@ namespace platf::audio {
          return -1;
        }
  
@@ -1314,7 +1447,7 @@ index 69a0b2ff..5f17fd4f 100644
          auto status = policy->SetDefaultEndpoint(device_id->c_str(), (ERole) x);
          if (status) {
            // Depending on the format of the string, we could get either of these errors
-@@ -871,13 +1168,28 @@ namespace platf::audio {
+@@ -871,13 +1190,28 @@ namespace platf::audio {
          }
        }
  
@@ -1348,7 +1481,7 @@ index 69a0b2ff..5f17fd4f 100644
      }
  
      enum class match_field_e {
-@@ -985,6 +1297,7 @@ namespace platf::audio {
+@@ -985,6 +1319,7 @@ namespace platf::audio {
       * @brief Resets the default audio device from Steam Streaming Speakers.
       */
      void reset_default_device() {
@@ -1356,7 +1489,7 @@ index 69a0b2ff..5f17fd4f 100644
        auto matched_steam = find_device_id(match_steam_speakers());
        if (!matched_steam) {
          return;
-@@ -1122,9 +1435,14 @@ namespace platf::audio {
+@@ -1122,9 +1457,14 @@ namespace platf::audio {
        );
  
        if (FAILED(status)) {
@@ -1372,7 +1505,7 @@ index 69a0b2ff..5f17fd4f 100644
        }
  
        status = CoCreateInstance(
-@@ -1149,6 +1467,7 @@ namespace platf::audio {
+@@ -1149,6 +1489,7 @@ namespace platf::audio {
      policy_t policy;
      audio::device_enum_t device_enum;
      std::string assigned_sink;
@@ -2612,6 +2745,42 @@ index 9f08916a..0863777e 100644
        config.monitor.chromaSamplingType = util::from_view(args.at("x-ss-video[0].chromaSamplingType"sv));
        config.monitor.enableIntraRefresh = util::from_view(args.at("x-ss-video[0].intraRefresh"sv));
  
+diff --git a/src/stream.cpp b/src/stream.cpp
+index bceeb93d..76033718 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -1917,7 +1917,14 @@ namespace stream {
+     session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, session->config.videoQosType != 0);
+ 
+     BOOST_LOG(debug) << "Start capturing Video"sv;
+-    video::capture(session->mail, session->config.monitor, session);
++    try {
++      video::capture(session->mail, session->config.monitor, session);
++    } catch (const std::exception &exception) {
++      BOOST_LOG(::error) << "Video-thread exception was contained; terminating only the affected session: "
++                         << exception.what();
++    } catch (...) {
++      BOOST_LOG(::error) << "Unknown video-thread exception was contained; terminating only the affected session.";
++    }
+   }
+ 
+   void audioThread(session_t *session) {
+@@ -1938,7 +1945,14 @@ namespace stream {
+     session->audio.qos = platf::enable_socket_qos(ref->audio_sock.native_handle(), address, session->audio.peer.port(), platf::qos_data_type_e::audio, session->config.audioQosType != 0);
+ 
+     BOOST_LOG(debug) << "Start capturing Audio"sv;
+-    audio::capture(session->mail, session->config.audio, session);
++    try {
++      audio::capture(session->mail, session->config.audio, session);
++    } catch (const std::exception &exception) {
++      BOOST_LOG(::error) << "Unhandled audio-thread exception was contained; terminating only the affected session: "
++                       << exception.what();
++    } catch (...) {
++      BOOST_LOG(::error) << "Unknown audio-thread exception was contained; terminating only the affected session.";
++    }
+   }
+ 
+   namespace session {
 diff --git a/src/video.cpp b/src/video.cpp
 index fc0b0efe..839ec0ef 100644
 --- a/src/video.cpp
@@ -3635,11 +3804,20 @@ index ab3a3fa9..7269f759 100644
        return NO_ERROR;
 diff --git a/windows7-port/CHANGELOG-Windows-7.md b/windows7-port/CHANGELOG-Windows-7.md
 new file mode 100644
-index 00000000..1b2387a6
+index 00000000..86b7ff53
 --- /dev/null
 +++ b/windows7-port/CHANGELOG-Windows-7.md
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,70 @@
 +# Windows 7 port changes
++
++## Session crash containment — 2026-07-28
++
++- Added bounds validation to the Win7 native-rate audio resampler, including
++  high-rate endpoints where consumed frames can exceed interpolation lookahead.
++- Contained audio capture, Opus encoder, and video worker exceptions at their
++  thread boundaries so they cannot invoke `std::terminate()` for the process.
++- On a contained worker failure, Apollo logs the server-side reason, terminates
++  only the affected streaming session, and remains available for reconnection.
 +
 +## Stable release — 2026-07-28
 +
@@ -3934,10 +4112,10 @@ index 00000000..fba2528c
 +No recorder contained a second undocumented Win7 API that captures the system mix independently of the Windows audio engine. The viable driver-free Win7 solution is native-format WASAPI render-endpoint loopback with polling/silent-render keepalive. The other general solution is an external virtual/DirectShow audio driver, which is intentionally not bundled.
 diff --git a/windows7-port/reports/compatibility-report.md b/windows7-port/reports/compatibility-report.md
 new file mode 100644
-index 00000000..c9937766
+index 00000000..7101b22f
 --- /dev/null
 +++ b/windows7-port/reports/compatibility-report.md
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,99 @@
 +# Apollo Windows 7 x64 compatibility report
 +
 +Unofficial port of the official `https://github.com/ClassicOldSong/Apollo.git`, based on commit `adc5c5a0bd80831ce495434bb16aee2cd4175fb8` (`master`, 2026-05-21T18:31:13+08:00, `v0.4.8-24-gadc5c5a0`). This is not official Apollo Windows 7 support.
@@ -4026,6 +4204,17 @@ index 00000000..c9937766
 +checksums, and recursive PE audit also pass. This confirms the core physical-display
 +Moonlight streaming workflow on the tested Windows 7 SP1 x64 host. It does not
 +make SudoVDA, HDR, AV1, or untested hardware/driver combinations supported.
++
++## Intermittent session failure follow-up (2026-07-28)
++
++After the initial stable acceptance, the user reported one frozen-frame incident
++followed by `STATUS_FATAL_APP_EXIT (0x40000015)`. Control/input remained alive
++briefly, which is consistent with one media worker failing before process-level
++`std::terminate`. The follow-up build validates audio resampler bounds and contains
++audio capture, Opus encoder, and video worker exceptions. A contained fault is
++written to the server log and ends only that session; the Apollo host remains
++running. This follow-up binary requires real-Win7 confirmation before it is marked
++stable.
 diff --git a/windows7-port/reports/disabled-features.md b/windows7-port/reports/disabled-features.md
 new file mode 100644
 index 00000000..f00e2d9f
@@ -4057,10 +4246,10 @@ index 00000000..f00e2d9f
 +| Online version check | Disabled in Web UI | No GitHub release/version request is issued |
 diff --git a/windows7-port/reports/replaced-functions.md b/windows7-port/reports/replaced-functions.md
 new file mode 100644
-index 00000000..8f7f3a36
+index 00000000..0aab81c1
 --- /dev/null
 +++ b/windows7-port/reports/replaced-functions.md
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,32 @@
 +# Replaced functions and technologies
 +
 +| № | Исходная функция или технология | Файл и строка | Причина несовместимости | Замена для Windows 7 | Состояние | Потеря относительно оригинала | Сохранено функций |
@@ -4091,12 +4280,14 @@ index 00000000..8f7f3a36
 +| 21 | Pre-Windows-10-1703 WASAPI loopback event behavior | `src/platform/windows/audio.cpp` | Win7 loopback capture does not signal its own event | Silent shared-mode `IAudioRenderClient` event clock; timer polling fallback | PASS on real Win7 | One silent render client; no audible output | Core client audio preserved |
 +
 +| 22 | Forced 48 kHz WASAPI conversion on Win7 | `src/platform/windows/audio.cpp` | OBS 27.2.4 captures the native mix format; old Windows Audio Engine conversion can initialize yet fail to produce usable loopback data | Exact `GetMixFormat()` float capture plus Apollo-side stateful conversion to 48 kHz | PASS on real Win7; client sound confirmed | Linear conversion may have lower fidelity than a band-limited resampler for non-48-kHz endpoints | Core stereo client audio preserved |
++| 23 | Unhandled audio/video worker exception | `src/audio.cpp`, `src/stream.cpp` | An exception escaping `std::thread` invokes `std::terminate`, producing `0x40000015` and closing Apollo | Catch at capture/encoder/video thread boundaries, log the reason, and stop only the affected session | Built; real Win7 retest required | The failed session disconnects instead of leaving a frozen frame | Apollo server process remains available |
++| 24 | Native-rate resampler unchecked consumption | `src/platform/windows/audio.cpp` | High endpoint rates can require more consumed frames than interpolation lookahead guaranteed | Validate state/capacity and include consumed frames in the required-buffer calculation | Compile PASS | Invalid audio state ends only the session | Prevents buffer underflow/corruption |
 diff --git a/windows7-port/reports/test-results.md b/windows7-port/reports/test-results.md
 new file mode 100644
-index 00000000..b96ae5f9
+index 00000000..05a0ede6
 --- /dev/null
 +++ b/windows7-port/reports/test-results.md
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,123 @@
 +# Test results
 +
 +The user tested the current port on a real Windows 7 SP1 x64 system. Docker/Wine
@@ -4209,3 +4400,14 @@ index 00000000..b96ae5f9
 +- Full portable-folder SHA-256 verification: **PASS**.
 +- Recursive PE audit: **PASS**, 6 files and 0 unsupported imports.
 +- SudoVDA virtual display and HDR: **NOT SUPPORTED ON WINDOWS 7**.
++
++## Session crash containment rebuild (2026-07-28)
++
++- User observed an intermittent frozen last frame followed by Windows exception
++  `0x40000015` (`STATUS_FATAL_APP_EXIT`); input/control remained active briefly.
++- Win7 audio resampler buffer/consumption bounds: **COMPILE PASS**.
++- Audio capture and Opus encoder exception containment: **COMPILE PASS**.
++- Video worker exception containment: **COMPILE PASS**.
++- Failure policy: log on the Apollo server, stop only the affected session, keep
++  the host process available for a new connection.
++- Real Windows 7 reproduction and confirmation: **RETEST REQUIRED**.
