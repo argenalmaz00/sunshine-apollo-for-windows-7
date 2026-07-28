@@ -482,11 +482,27 @@ namespace platf::audio {
 
 #ifdef APOLLO_WINDOWS7_PORT
       if (capture_sample_rate != output_sample_rate) {
+        if (channels <= 0 || output_sample_rate == 0 || capture_sample_rate == 0 ||
+            sample_size == 0 || sample_size % channels != 0) {
+          BOOST_LOG(error) << "Invalid Windows 7 audio resampler state; disabling stream audio safely.";
+          return capture_e::error;
+        }
+
         const std::size_t output_frames = sample_size / channels;
         const double ratio = static_cast<double>(capture_sample_rate) / output_sample_rate;
-        const std::size_t required_frames =
+        const std::size_t interpolation_frames =
           static_cast<std::size_t>(resample_position + (output_frames - 1) * ratio) + 2;
+        const std::size_t consumed_frames =
+          static_cast<std::size_t>(resample_position + output_frames * ratio);
+        const std::size_t required_frames = std::max(interpolation_frames, consumed_frames);
         const std::size_t required_samples = required_frames * channels;
+
+        if (required_samples > sample_buf.size()) {
+          BOOST_LOG(error) << "Windows 7 audio resampler requires "sv << required_samples
+                           << " samples, but its buffer contains only "sv << sample_buf.size()
+                           << "; disabling stream audio safely."sv;
+          return capture_e::error;
+        }
 
         while (static_cast<std::size_t>(sample_buf_pos - std::begin(sample_buf)) < required_samples) {
           auto capture_result = _fill_buffer();
@@ -507,8 +523,14 @@ namespace platf::audio {
         }
 
         const double next_position = resample_position + output_frames * ratio;
-        const std::size_t consumed_frames = static_cast<std::size_t>(next_position);
         const std::size_t consumed_samples = consumed_frames * channels;
+        const std::size_t available_samples =
+          static_cast<std::size_t>(sample_buf_pos - std::begin(sample_buf));
+        if (consumed_samples > available_samples) {
+          BOOST_LOG(error) << "Windows 7 audio resampler detected an invalid buffer position; "
+                              "disabling stream audio safely.";
+          return capture_e::error;
+        }
         std::move(std::begin(sample_buf) + consumed_samples, sample_buf_pos, std::begin(sample_buf));
         sample_buf_pos -= consumed_samples;
         resample_position = next_position - consumed_frames;

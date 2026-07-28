@@ -110,3 +110,14 @@ The Win7 profile now probes only the software encoder because the GDI system-mem
 - Full portable-folder SHA-256 verification: **PASS**.
 - Recursive PE audit: **PASS**, 6 files and 0 unsupported imports.
 - SudoVDA virtual display and HDR: **NOT SUPPORTED ON WINDOWS 7**.
+
+## Session crash containment rebuild (2026-07-28)
+
+- User observed an intermittent frozen last frame followed by Windows exception
+  `0x40000015` (`STATUS_FATAL_APP_EXIT`); input/control remained active briefly.
+- Win7 audio resampler buffer/consumption bounds: **COMPILE PASS**.
+- Audio capture and Opus encoder exception containment: **COMPILE PASS**.
+- Video worker exception containment: **COMPILE PASS**.
+- Failure policy: log on the Apollo server, stop only the affected session, keep
+  the host process available for a new connection.
+- Real Windows 7 reproduction and confirmation: **RETEST REQUIRED**.

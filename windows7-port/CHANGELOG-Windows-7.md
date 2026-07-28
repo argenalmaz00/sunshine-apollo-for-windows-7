@@ -1,5 +1,14 @@
 # Windows 7 port changes
 
+## Session crash containment — 2026-07-28
+
+- Added bounds validation to the Win7 native-rate audio resampler, including
+  high-rate endpoints where consumed frames can exceed interpolation lookahead.
+- Contained audio capture, Opus encoder, and video worker exceptions at their
+  thread boundaries so they cannot invoke `std::terminate()` for the process.
+- On a contained worker failure, Apollo logs the server-side reason, terminates
+  only the affected streaming session, and remains available for reconnection.
+
 ## Stable release — 2026-07-28
 
 - Marked the `54298570` native-format audio build stable after the user confirmed

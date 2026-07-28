@@ -1917,7 +1917,14 @@ namespace stream {
     session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, session->config.videoQosType != 0);
 
     BOOST_LOG(debug) << "Start capturing Video"sv;
-    video::capture(session->mail, session->config.monitor, session);
+    try {
+      video::capture(session->mail, session->config.monitor, session);
+    } catch (const std::exception &exception) {
+      BOOST_LOG(::error) << "Video-thread exception was contained; terminating only the affected session: "
+                         << exception.what();
+    } catch (...) {
+      BOOST_LOG(::error) << "Unknown video-thread exception was contained; terminating only the affected session.";
+    }
   }
 
   void audioThread(session_t *session) {
@@ -1938,7 +1945,14 @@ namespace stream {
     session->audio.qos = platf::enable_socket_qos(ref->audio_sock.native_handle(), address, session->audio.peer.port(), platf::qos_data_type_e::audio, session->config.audioQosType != 0);
 
     BOOST_LOG(debug) << "Start capturing Audio"sv;
-    audio::capture(session->mail, session->config.audio, session);
+    try {
+      audio::capture(session->mail, session->config.audio, session);
+    } catch (const std::exception &exception) {
+      BOOST_LOG(::error) << "Unhandled audio-thread exception was contained; terminating only the affected session: "
+                       << exception.what();
+    } catch (...) {
+      BOOST_LOG(::error) << "Unknown audio-thread exception was contained; terminating only the affected session.";
+    }
   }
 
   namespace session {

@@ -83,9 +83,10 @@ namespace audio {
     },
   };
 
-  void encodeThread(sample_queue_t samples, config_t config, void *channel_data) {
+  void encodeThread(sample_queue_t samples, config_t config, void *channel_data, const std::shared_ptr<std::atomic_bool> &failed) {
     auto packets = mail::man->queue<packet_t>(mail::audio_packets);
-    auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
+    try {
+      auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
     if (config.flags[config_t::CUSTOM_SURROUND_PARAMS]) {
       apply_surround_params(stream, config.customStreamParams);
     }
@@ -117,13 +118,26 @@ namespace audio {
       int bytes = opus_multistream_encode_float(opus.get(), sample->data(), frame_size, std::begin(packet), packet.size());
       if (bytes < 0) {
         BOOST_LOG(error) << "Couldn't encode audio: "sv << opus_strerror(bytes);
+        failed->store(true, std::memory_order_release);
+        samples->stop();
         packets->stop();
-
         return;
       }
 
       packet.fake_resize(bytes);
       packets->raise(channel_data, std::move(packet));
+    }
+    } catch (const std::exception &exception) {
+      BOOST_LOG(::error) << "Audio encoder exception was contained; terminating only the affected session: "
+                         << exception.what();
+      failed->store(true, std::memory_order_release);
+      samples->stop();
+      packets->stop();
+    } catch (...) {
+      BOOST_LOG(::error) << "Unknown audio encoder exception was contained; terminating only the affected session.";
+      failed->store(true, std::memory_order_release);
+      samples->stop();
+      packets->stop();
     }
   }
 
@@ -208,7 +222,8 @@ namespace audio {
     platf::adjust_thread_priority(platf::thread_priority_e::critical);
 
     auto samples = std::make_shared<sample_queue_t::element_type>(30);
-    std::thread thread {encodeThread, samples, config, channel_data};
+    auto encoder_failed = std::make_shared<std::atomic_bool>(false);
+    std::thread thread {encodeThread, samples, config, channel_data, encoder_failed};
 
     auto fg = util::fail_guard([&]() {
       samples->stop();
@@ -223,7 +238,27 @@ namespace audio {
       std::vector<float> sample_buffer;
       sample_buffer.resize(samples_per_frame);
 
-      auto status = mic->sample(sample_buffer);
+      platf::capture_e status;
+      try {
+        status = mic->sample(sample_buffer);
+      } catch (const std::exception &exception) {
+        BOOST_LOG(::error) << "Audio capture exception was contained; terminating only the affected session: "
+                         << exception.what();
+        samples->stop();
+        if (thread.joinable()) {
+          thread.join();
+        }
+        fg.disable();
+        return;
+      } catch (...) {
+        BOOST_LOG(::error) << "Unknown audio capture exception was contained; terminating only the affected session.";
+        samples->stop();
+        if (thread.joinable()) {
+          thread.join();
+        }
+        fg.disable();
+        return;
+      }
       switch (status) {
         case platf::capture_e::ok:
           break;
@@ -243,7 +278,23 @@ namespace audio {
 
           continue;
         default:
+          BOOST_LOG(::error) << "Audio capture failed; terminating only the affected session while Apollo remains running.";
+          samples->stop();
+          if (thread.joinable()) {
+            thread.join();
+          }
+          fg.disable();
           return;
+      }
+
+      if (encoder_failed->load(std::memory_order_acquire)) {
+        BOOST_LOG(::error) << "Audio encoder stopped unexpectedly; terminating only the affected session while Apollo remains running.";
+        samples->stop();
+        if (thread.joinable()) {
+          thread.join();
+        }
+        fg.disable();
+        return;
       }
 
       samples->raise(std::move(sample_buffer));

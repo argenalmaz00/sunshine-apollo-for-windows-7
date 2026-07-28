@@ -86,3 +86,14 @@ previously repaired video/tray paths and the new system-audio path. Docker build
 checksums, and recursive PE audit also pass. This confirms the core physical-display
 Moonlight streaming workflow on the tested Windows 7 SP1 x64 host. It does not
 make SudoVDA, HDR, AV1, or untested hardware/driver combinations supported.
+
+## Intermittent session failure follow-up (2026-07-28)
+
+After the initial stable acceptance, the user reported one frozen-frame incident
+followed by `STATUS_FATAL_APP_EXIT (0x40000015)`. Control/input remained alive
+briefly, which is consistent with one media worker failing before process-level
+`std::terminate`. The follow-up build validates audio resampler bounds and contains
+audio capture, Opus encoder, and video worker exceptions. A contained fault is
+written to the server log and ends only that session; the Apollo host remains
+running. This follow-up binary requires real-Win7 confirmation before it is marked
+stable.
