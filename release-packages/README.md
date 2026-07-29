@@ -1,20 +1,10 @@
-# Portable Windows 7 package
+# Готовые выпуски Apollo для Windows 7 SP1 x64
 
-`Apollo-Windows7-x64-crash-hardened-47d85521.zip` is the complete unofficial
-portable build for Windows 7 SP1 x64.
+- `Apollo-Windows7-x64-Setup.exe` — рекомендуемый установщик. Копирует полный релиз, добавляет firewall-правила, устанавливает и запускает автоматическую службу `ApolloService`.
+- `Apollo-Windows7-x64-crash-hardened-47d85521.zip` — portable-вариант без автоматической установки.
 
-- Source commit: `47d85521db971040d66ac1f3e077c5ab78a9e57f`
-- Apollo.exe SHA-256:
-  `8a4244d0b016b9a1c8d58f5c9a6f9dd91c7f1121ecff4f7b3dbcff87ce371603`
-- ZIP SHA-256:
-  `269af6bdfe968c936d0d791bb6a0bb062ae58ca043ee9d649b941beaae9f7b86`
-- PE audit: 6 files checked, 0 unsupported imports
+Setup и portable собраны из одного PE-проверенного релиза. В них нет SudoVDA, virtual audio driver и несовместимого ViGEmBus 1.21. Для gamepad можно отдельно установить подтверждённую Win7-совместимую версию ViGEmBus.
 
-Extract the complete `windows7-x64` directory. Do not copy only `Apollo.exe`;
-the accompanying assets, tools, reports, and runtime DLL are part of the
-portable release.
+Setup не имеет коммерческой цифровой подписи. Сначала сравните SHA-256 с `SHA256SUMS`. Установщик собран NSIS 3.08 и проверен автоматическим PE-аудитором: обязательных импортов Windows 8/10/11 не найдено. Реальный install/uninstall нового Setup на чистой Windows 7 ещё необходимо подтвердить.
 
-This build contains media-worker exception containment: an audio/video worker
-failure is logged on the host, only the affected session is terminated, and the
-Apollo server remains available for reconnection. This follow-up hardening
-requires confirmation on a real Windows 7 host.
+Журнал службы после установки: `%WINDIR%\Temp\sunshine.log`. Ручные service-скрипты находятся в `scripts` внутри portable-релиза.

@@ -56,3 +56,16 @@ package-lock.json
 # Python
 *.pyc
 venv/
+
+# Local Windows 7 build and test artifacts
+/build-current/
+/build-web/
+/build-win7/
+/build-win7-tests/
+/release/
+/Apollo-Windows7-x64-*.zip
+/sunshine_state.json
+/test_sunshine.log*
+
+# Published Windows 7 installer is intentionally versioned.
+!/release-packages/Apollo-Windows7-x64-Setup.exe

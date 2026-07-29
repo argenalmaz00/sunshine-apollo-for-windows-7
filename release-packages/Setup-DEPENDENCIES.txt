@@ -1,0 +1,7 @@
+Apollo-Windows7-x64-Setup.exe -> advapi32.dll
+Apollo-Windows7-x64-Setup.exe -> comctl32.dll
+Apollo-Windows7-x64-Setup.exe -> gdi32.dll
+Apollo-Windows7-x64-Setup.exe -> kernel32.dll
+Apollo-Windows7-x64-Setup.exe -> ole32.dll
+Apollo-Windows7-x64-Setup.exe -> shell32.dll
+Apollo-Windows7-x64-Setup.exe -> user32.dll

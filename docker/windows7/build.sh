@@ -40,3 +40,13 @@ python3 docker/windows7/pe_audit.py "$OUT"
  find /opt/msys64/var/lib/pacman/local -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null || true
 } > "$OUT/reports/build-info.txt"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+mkdir -p /release/packages/reports
+makensis \
+  -DRELEASE_DIR="$OUT" \
+  -DOUTPUT_FILE="/release/packages/Apollo-Windows7-x64-Setup.exe" \
+  -DPORT_VERSION="$(date -u +%Y.%m.%d)" \
+  "$SRC/installer/windows7/Apollo-Windows7.nsi"
+python3 "$SRC/docker/windows7/pe_audit.py" /release/packages
+sha256sum /release/packages/Apollo-Windows7-x64-Setup.exe \
+  > /release/packages/Apollo-Windows7-x64-Setup.exe.sha256

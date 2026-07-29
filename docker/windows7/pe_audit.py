@@ -15,7 +15,7 @@ forbidden_imports = {
 }
 # System DLLs present in a normal Win7 SP1 x64 installation. Runtime libraries
 # intentionally must be shipped beside Apollo and are therefore not listed.
-system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll ntoskrnl portcls newdev mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
+system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 comctl32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll ntoskrnl portcls newdev mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
 system = {x + '.dll' for x in system}
 system.update({'ntoskrnl.exe', 'portcls.sys'})
 imports_lines=[]; dep_lines=[]; problems=[]

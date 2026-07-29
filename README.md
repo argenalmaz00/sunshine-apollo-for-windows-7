@@ -1,222 +1,99 @@
-# Apollo for Windows 7 SP1 x64 — stable unofficial port
+# Apollo for Windows 7 SP1 x64
 
-> [!IMPORTANT]
-> This branch is an unofficial Windows 7 port of the official
-> [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo) project.
-> The completed portable build, Docker build instructions, verified feature
-> matrix, WinAPI replacement table, and known limitations are documented in
-> [WINDOWS7-STABLE.md](WINDOWS7-STABLE.md).
->
-> Real Windows 7 SP1 x64 testing confirms startup, HTTPS Web UI, PIN pairing,
-> application listing and launch, keyboard/mouse control, stable full-frame
-> streaming, cursor capture, tray icon, and client system audio.
+Неофициальная модификация [Apollo от ClassicOldSong](https://github.com/ClassicOldSong/Apollo) для запуска на чистой Windows 7 SP1 x64. Это не официальный выпуск Apollo и не означает, что разработчик Apollo поддерживает Windows 7.
 
-# Upstream Apollo
+Основа порта: официальный commit Apollo `adc5c5a0bd80831ce495434bb16aee2cd4175fb8`. Актуальная ветка порта содержит последующие исправления совместимости, захвата, звука, tray и защиты стрим-сессии от аварийного завершения всего сервера.
 
-Apollo is a self-hosted desktop stream host for [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android). Offering low latency, native client resolution, cloud gaming server capabilities with support for AMD, Intel, and Nvidia GPUs for hardware encoding. Software encoding is also available. A web UI is provided to allow configuration and client pairing from your favorite web browser. Pair from the local server or any mobile device.
+## Скачать
 
-Major features:
+- [Apollo-Windows7-x64-Setup.exe](release-packages/Apollo-Windows7-x64-Setup.exe) — рекомендуемый установщик x64: файлы, firewall и автоматическая служба `ApolloService`.
+- [Portable ZIP](release-packages/Apollo-Windows7-x64-crash-hardened-47d85521.zip) — версия без установки.
+- [SHA256SUMS](release-packages/SHA256SUMS) — контрольные суммы опубликованных файлов.
 
-- [x] Built-in Virtual Display with HDR support that matches the resolution/framerate config of your client automatically
-- [x] Permission management for clients
-- [x] Clipboard sync
-- [x] Commands for client connection/disconnection (checkout [Auto pause/resume games](https://github.com/ClassicOldSong/Apollo/wiki/Auto-pause-resume-games))
-- [x] Input only mode
+Установщик не подписан коммерческим сертификатом. Перед запуском обязательно проверьте SHA-256. Windows 7 должна иметь SP1 и официальные обновления поддержки SHA-2. Extended Kernel, подмена системных DLL и режим совместимости не требуются.
 
-## Usage
+## Установка
 
-Refer to LizardByte's documentation hosted on [Read the Docs](https://docs.lizardbyte.dev/projects/sunshine) for now.
+1. Скачайте `Apollo-Windows7-x64-Setup.exe` и запустите от имени администратора.
+2. Установщик скопирует Apollo в `C:\Program Files\Apollo for Windows 7`.
+3. Будут добавлены TCP/UDP правила firewall только для Apollo.
+4. Будет создана и запущена автоматическая служба `ApolloService`.
+5. Откройте Apollo из меню «Пуск» или tray и завершите настройку в HTTPS Web UI.
 
-Currently Virtual Display support is Windows only, Linux support is planned and will be implemented in the future.
+Служба запускает Apollo в активной интерактивной сессии пользователя, чтобы были доступны рабочий стол, захват экрана и tray. Журнал службы: `%WINDIR%\Temp\sunshine.log`. Удаление выполняется через «Программы и компоненты»; служба и firewall-правила удаляются автоматически.
 
-## About Permission System
+Для ручной portable-установки распакуйте ZIP полностью, не копируйте один `Apollo.exe`, затем запустите `scripts\install-service.bat` от администратора.
 
-Check out the [Wiki](https://github.com/ClassicOldSong/Apollo/wiki/Permission-System)
+## Что работает сейчас
 
-> [!NOTE]
-> The **FIRST** client paired with Apollo will be granted with FULL permissions, then other newly paired clients will only be granted with `View Streams` and `List Apps` permission. If you encounter `Permission Denied` error when trying to launch any app, go check the permission for that device and grant `Launch Apps` permission. The same applies to the situation when you find that you can't move mouse or type with keyboard on newly paired clients, grant the corresponding client `Mouse Input` and `Keyboard Input` permissions.
+| Подсистема | Состояние | Примечание |
+| - | - | - |
+| Запуск на Windows 7 SP1 x64 | **Работает** | Нет обязательных импортов новых WinAPI в проверенных PE-файлах |
+| HTTPS Web UI и настройки | **Работает** | HTTPS и проверка сертификатов сохранены |
+| PIN pairing и список приложений | **Работает** | Подтверждено на реальной Windows 7 |
+| Запуск приложений | **Работает** | Использован совместимый Win7 process/job path |
+| Клавиатура и мышь | **Работает** | Включая удалённый курсор |
+| Touch/pen | **Частично** | Mouse fallback: одно касание; Virtual HID требует отдельного подписанного драйвера |
+| Захват физического экрана | **Работает** | Полный кадр GDI BitBlt, обновление Explorer и курсора |
+| H.264 software streaming | **Работает** | Стабильность и качество подтверждены пользователем |
+| Системный звук на клиенте | **Работает** | WASAPI loopback Win7, native mix format и преобразование в 48 kHz |
+| Tray | **Работает** | В активной пользовательской сессии |
+| Автоматическая служба | **Реализовано** | Setup создаёт, запускает и удаляет `ApolloService`; новый Setup требует проверки на реальной Win7 |
+| Переподключение дисплея | **Частично** | Есть переинициализация; не все topology/lock сценарии проверены |
+| Gamepad | **Опционально** | Нужна отдельно установленная совместимая с Win7 версия ViGEmBus |
+| Встроенный SudoVDA | **Не работает на Win7** | IddCx/UMDF-архитектуры нет в Windows 7; драйвер не устанавливается |
+| HDR и AV1 | **Отключены** | Win7-профиль принудительно использует SDR |
 
-## About Virtual Display
+## Главные замены WinAPI и технологий
 
-> [!WARNING]
-> ***It is highly recommend to remove any other virtual display solutions from your system and Apollo/Sunshine config, to reduce confusions and compatibility issues.***
+| Оригинал Apollo | Реализация Windows 7 | Причина и отличие |
+| - | - | - |
+| Windows Graphics Capture | GDI `BitBlt` полного кадра | WGC отсутствует; больше CPU/latency, нет GPU zero-copy |
+| DXGI Desktop Duplication | GDI backend физического монитора | Desktop Duplication появился в Windows 8 |
+| DXGI/DisplayConfig discovery | `EnumDisplayDevicesW`, `EnumDisplaySettingsExW`, `CreateDCW` | Сохраняет физические дисплеи без новых режимов конфигурации |
+| `GetDpiForSystem` | Dynamic lookup → `GetDeviceCaps(LOGPIXELSX)` | Win7 fallback использует системный DPI |
+| `GetHostNameW` | `gethostname` + Unicode-конвертация | Устраняет отсутствующую точку входа WS2_32.dll |
+| `SetDefaultDllDirectories` | Dynamic lookup → `SetDllDirectoryW(L"")` | Legacy hardening менее гранулярный, но убирает current directory |
+| `WaitOnAddress` через Boost | Generic Boost wait backend | Устраняет Windows 8 import; накладные расходы не измерены |
+| Synthetic Pointer API | Dynamic lookup; Virtual HID adapter; `SendInput` mouse fallback | На Win7 mouse mode — одно касание без pressure/tilt |
+| Modern process attributes | `CreateProcessW`, suspended start, Job Object, `ResumeThread` | Job назначается после создания процесса |
+| Event-driven modern WASAPI loopback | Win7 polling + silent render clock | Системный звук передаётся клиенту без virtual audio driver |
+| Принудительный endpoint 48 kHz | `GetMixFormat()` + внутренний resampler 48 kHz | Для нестандартной частоты используется линейное преобразование |
+| SudoVDA/IddCx virtual display | Безопасный unavailable fallback | Apollo продолжает работать с физическим монитором |
+| Необработанное исключение media thread | Catch, запись причины и остановка только сессии | Сервер остаётся доступным для повторного подключения |
+| HDR negotiation | Жёсткий SDR | HDR на Win7 не рекламируется и не включается |
 
-> [!NOTE]
-> **TL;DR** Just treat your Artemis/Moonlight client like a dedicated PnP monitor with Apollo.
+Полная таблица с файлами и состоянием: [replaced-functions.md](windows7-port/reports/replaced-functions.md). Отключённые функции: [disabled-features.md](windows7-port/reports/disabled-features.md). Результаты: [test-results.md](windows7-port/reports/test-results.md).
 
-Apollo uses SudoVDA for virtual display. It features auto resolution and framerate matching for your Artemis/Moonlight clients. The virtual display is created upon the stream starts and removed once the app quits. **If you do not see a new virtual display added or removed when the stream starts or stops, there may be a driver misconfiguration, or another persistent virtual display might still be active.**
+## Важные ограничения
 
-The virtual display works just like any physically attached monitors with SudoVDA, there's completely no need for a super complicated solution to "fix" resolution configurations for your devices. Unlike all other solutions that reuses one identity or generate a random one each time for any virtual display sessions, **Apollo assigns a fixed identity for each Artemis/Moonlight client, so your display configuration will be automatically remembered and managed by Windows natively.**
+- Нужен включённый физический монитор или совместимый сторонний Win7 virtual display. Встроенный SudoVDA не портирован и не устанавливается.
+- Для звука нужен активный исправный render endpoint Windows. Отдельный виртуальный аудиодрайвер не включён.
+- GDI-захват функционален, но не эквивалентен аппаратному WGC/DXGI по latency, FPS и нагрузке CPU.
+- HEVC/NVENC/AMF/Intel зависят от конкретного старого драйвера GPU и не получили универсальный статус PASS.
+- Последняя защита от crash и новый Setup статически проверены, но финальное подтверждение именно этих двух изменений на чистой Win7 ещё требуется.
+- Сборка не получает обновления безопасности автоматически; владелец системы должен контролировать OpenSSL и остальные зависимости.
 
-## Configuration for dual GPU laptops
+## Сборка в Docker
 
-Apollo supports dual GPUs seamlessly.
-
-If you want to use your dGPU, just set the `Adapter Name` to your dGPU and enable `Headless mode` in `Audio/Video` tab, save and restart your computer. No dummy plug is needed any more, the image will be rendered and encoded directly from your dGPU.
-
-## About HDR
-
-HDR starts supporting from Windows 11 23H2 and generally supported on 24H2. Some systems might not have HDR toggle on 23H2 and you just need to upgrade to 24H2. Any system lower than 23H2/Windows 10 will not have HDR option available.
-
-> [!NOTE]
-> The below section is written for professional media workers. It doesn't stop you from enabling HDR if you know what you're doing and have deep understanding about how HDR works.
->
-> Apollo and SudoVDA can handle HDR just fine like any other streaming solutions.
->
-> If you have had good experience with HDR previously, you can safely ignore this section.
->
-> If you're curious, read on, but don't blame Apollo for poor HDR support.
-
-Whether HDR streaming looks good, it depends completely on your client.
-
-In short, ICC color correction should be totally useless while streaming HDR. It's your client's job to get HDR content displayed right, not the host. But in fact, it does affect the captured video stream and reflect changes on devices that can handle HDR correctly. On other devices that can't, the info is not respected at all.
-
-It's very complicated to explain why HDR is a total mess, and why enabling HDR makes the image appear dark/yellow. If it's your first time got HDR streaming working, and thinks HDR looks awful, you're right, but that's not Apollo's fault, it's your device that tone mapped SDR content to the maximum of the capability of its screen, there's no headroom for anything beyond that actual peak brightness for HDR. For details, please take a look [here](https://github.com/ClassicOldSong/Apollo/issues/164).
-
-For client devices, usually Apple products that have HDR capability can be trusted to have good results, other than that, your luck depends.
-
-<details>
-<summary>DEPRECATION ALERT</summary>
-
-Enabling HDR is **generally not recommended** with **ANY streaming solutions** at this moment, probably in the long term. The issue with **HDR itself** is huge, with loads of semi-incompatible standards, and massive variance between device configurations and capabilities. Game support for HDR is still choppy.
-
-SDR actually provides much more stable color accuracy, and are widely supported throughout most devices you can imagine. For games, art style can easily overcome the shortcoming with no HDR, and SDR has pretty standard workflows to ensure their visual performance. So HDR isn't *that* important in most of the cases.
-
-</details>
-
-## How to run multiple instances of Apollo for multiple virtual displays
-
-Follow the instructions in the [Wiki](https://github.com/ClassicOldSong/Apollo/wiki/How-to-start-multiple-instances-of-Apollo).
-
-## FAQ
-Moved to [WiKi](https://github.com/ClassicOldSong/Apollo/wiki/FAQ)
-
-## Stuttering Clinic
-Here're some common causes and solutions for stutters: [WiKi](https://github.com/ClassicOldSong/Apollo/wiki/Stuttering-Clinic).
-
-## Device specific setups
-- Pixel devices might not be able to use native resolution:
-  - Change the device resolution to Max: https://github.com/ClassicOldSong/Apollo/issues/700
-
-## System Requirements
-
-> **Warning**: This table is a work in progress. Do not purchase hardware based on this.
-
-**Minimum Requirements**
-
-| **Component** | **Description** |
-|---------------|-----------------|
-| GPU           | AMD: VCE 1.0 or higher, see: [obs-amd hardware support](https://github.com/obsproject/obs-amd-encoder/wiki/Hardware-Support) |
-|               | Intel: VAAPI-compatible, see: [VAAPI hardware support](https://www.intel.com/content/www/us/en/developer/articles/technical/linuxmedia-vaapi.html) |
-|               | Nvidia: NVENC enabled cards, see: [nvenc support matrix](https://developer.nvidia.com/video-encode-and-decode-gpu-support-matrix-new) |
-| CPU           | AMD: Ryzen 3 or higher |
-|               | Intel: Core i3 or higher |
-| RAM           | 4GB or more |
-| OS            | Windows: 10+ (Windows Server requires [manual installation](https://github.com/nefarius/ViGEmBus/issues/153) for gamepad support) |
-|               | macOS: 12+ |
-|               | Linux/Debian: 11 (bullseye) |
-|               | Linux/Fedora: 39+ |
-|               | Linux/Ubuntu: 22.04+ (jammy) |
-| Network       | Host: 5GHz, 802.11ac |
-|               | Client: 5GHz, 802.11ac |
-
-**4k Suggestions**
-
-| **Component** | **Description** |
-|---------------|-----------------|
-| GPU           | AMD: Video Coding Engine 3.1 or higher |
-|               | Intel: HD Graphics 510 or higher |
-|               | Nvidia: GeForce GTX 1080 or higher |
-| CPU           | AMD: Ryzen 5 or higher |
-|               | Intel: Core i5 or higher |
-| Network       | Host: CAT5e ethernet or better |
-|               | Client: CAT5e ethernet or better |
-
-**HDR Suggestions**
-
-| **Component** | **Description** |
-|---------------|-----------------|
-| GPU           | AMD: Video Coding Engine 3.4 or higher |
-|               | Intel: UHD Graphics 730 or higher |
-|               | Nvidia: Pascal-based GPU (GTX 10-series) or higher |
-| CPU           | AMD: todo |
-|               | Intel: todo |
-| Network       | Host: CAT5e ethernet or better |
-|               | Client: CAT5e ethernet or better |
-
-## Integrations
-
-SudoVDA: Virtual Display Adapter Driver used in Apollo
-
-[Artemis](https://github.com/ClassicOldSong/moonlight-android): Integrated Virtual Display options control from client side
-
-**NOTE**: Artemis currently supports Android only. Other platforms will come later.
-
-## Support
-
-Currently support is only provided via GitHub Issues/Discussions.
-
-No real time chat support will ever be provided for Apollo and Artemis. Including but not limited to:
-
-- Discord
-- Telegram
-- Whatsapp
-- QQ
-- WeChat 
-
-> When there's a chat, there're dramas. -- Confucius
-
-## Downloads
-
-### Direct Download
-
-**Recommended**
-
-[Releases](https://github.com/ClassicOldSong/Apollo/releases)
-
-### WinGet
-
-**Note:** Community maintained
-
-In an elevated PowerShell window, run
-
-```pwsh
-winget install ClassicOldSong.Apollo
-
+```bash
+docker build -f docker/windows7/Dockerfile -t apollo-win7-builder .
+docker run --rm \
+  -v "$PWD:/src" \
+  -v "$PWD/release:/release" \
+  -e APOLLO_BUILD_JOBS="$(nproc)" \
+  apollo-win7-builder
 ```
 
-You'll need WinGet installed first.
+Результаты:
 
-### Chocolatey
+- `release/windows7-x64/` — portable directory;
+- `release/packages/Apollo-Windows7-x64-Setup.exe` — установщик;
+- `release/windows7-x64/reports/unsupported-imports.txt` — должен быть пустым;
+- SHA-256 создаются автоматически.
 
-**Note:** Community maintained
+Docker-сборка компилирует Web UI и native часть, упаковывает runtime, проверяет PE imports и только после успешного аудита создаёт Setup.exe.
 
-You can also install the apollo streaming server with chocolatey.
+## Лицензия и происхождение
 
-Install Chocolatey if you don't have it, then run the following command in an elevated PowerShell/CMD window:
-
-```pwsh
-choco upgrade apollo -y 
-```
-
-Same command can be used to upgrade, add to a scheduled task to automate updates.
-
-See more details on the chocolatey package [here](https://community.chocolatey.org/packages/apollo)
-
-## Disclaimer
-
-I got kicked from Moonlight and Sunshine's Discord server and banned from Sunshine's GitHub repo literally for helping people out.
-
-This is what I got for finding a bug, opened an issue, getting no response, troubleshoot myself, fixed the issue myself, shared it by PR to the main repo hoping my efforts can help someone else during the maintenance gap.
-
-Yes, I'm going away. [Apollo](https://github.com/ClassicOldSong/Apollo) and [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android) will no longer be compatible with OG Sunshine and OG Moonlight eventually, but they'll work even better with much more carefully designed features.
-
-The Moonlight repo had stayed silent for 5 months, with nobody actually responding to issues, and people are getting totally no help besides the limited FAQ in their Discord server. I tried to answer issues and questions, solve problems within my ability but I got kicked out just for helping others.
-
-**PRs for feature improvements are welcomed here unlike the main repo, your ideas are more likely to be appreciated and your efforts are actually being respected. We welcome people who can and willing to share their efforts, helping yourselves and other people in need.**
-
-**Update**: They have contacted me and apologized for this incident, but the fact it **happened** still motivated me to start my own fork.
-
-## License
-
-GPLv3
+Исходный проект: [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo). Этот репозиторий — независимый неофициальный порт. Код распространяется на условиях [GPL-3.0](LICENSE); лицензии сторонних компонентов находятся в документации релиза.
