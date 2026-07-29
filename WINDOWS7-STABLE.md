@@ -7,17 +7,25 @@ does not claim or imply official Windows 7 support.
 ## Stable release
 
 - Upstream base: `adc5c5a0bd80831ce495434bb16aee2cd4175fb8`
-- Stable Win7 source commit: `54298570aad3b489054468deb2b298f54b4aaa42`
-- Source version: `v0.4.8-28-g54298570`
+- Last user-accepted Win7 source commit:
+  `54298570aad3b489054468deb2b298f54b4aaa42`
+- Latest crash-hardened source commit:
+  `47d85521db971040d66ac1f3e077c5ab78a9e57f`
+- Latest source version: `v0.4.8-32-g47d85521`
 - Target: Windows 7 SP1 x64
 - Runtime: native Windows 7 APIs; no Extended Kernel or system-DLL replacement
 - Portable executable: `release/windows7-x64/Apollo.exe`
 - Apollo.exe SHA-256:
-  `a87b8142a05d3c51ba53f561bdfaddeb323f08a409e29d92f91c0a72ee9be065`
+  `8a4244d0b016b9a1c8d58f5c9a6f9dd91c7f1121ecff4f7b3dbcff87ce371603`
+- Portable ZIP SHA-256:
+  `269af6bdfe968c936d0d791bb6a0bb062ae58ca043ee9d649b941beaae9f7b86`
 
-The user tested this exact release on real Windows 7 SP1 x64 and confirmed that
+The user tested the `54298570` build on real Windows 7 SP1 x64 and confirmed
 video streaming, complete screen updates, cursor, tray icon, and system audio on
-the Moonlight client work stably.
+the Moonlight client. The later `47d85521` build contains the same functionality
+plus media-worker exception containment and audio-resampler bounds validation.
+It passed compilation, packaging, checksums, and PE audit; real Windows 7
+retesting of the crash-hardening change is still required.
 
 ## Confirmed functionality
 
@@ -95,7 +103,8 @@ captured from the active Windows render endpoint and transmitted to the client.
 - Pairing regression tests: PASS, 9/9
 - Recursive PE audit: PASS, 6 files, 0 unsupported imports
 - SHA-256 verification of the portable directory: PASS
-- Real Windows 7 SP1 x64 video, cursor, tray, pairing and client audio: PASS
+- Real Windows 7 SP1 x64 video, cursor, tray, pairing and client audio:
+  PASS on `54298570`; crash-hardening build `47d85521` requires retest
 
 More detail:
 
