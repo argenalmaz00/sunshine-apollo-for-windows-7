@@ -11,35 +11,340 @@ index 64174272..ab72b07e 100644
  gh-pages-template/
  scripts/
  tools/
+diff --git a/.gitignore b/.gitignore
+index 30818d52..edead98b 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -56,3 +56,16 @@ package-lock.json
+ # Python
+ *.pyc
+ venv/
++
++# Local Windows 7 build and test artifacts
++/build-current/
++/build-web/
++/build-win7/
++/build-win7-tests/
++/release/
++/Apollo-Windows7-x64-*.zip
++/sunshine_state.json
++/test_sunshine.log*
++
++# Published Windows 7 installer is intentionally versioned.
++!/release-packages/Apollo-Windows7-x64-Setup.exe
 diff --git a/README.md b/README.md
-index 2011e40d..bd2a4e1a 100644
+index 2011e40d..d26a050d 100644
 --- a/README.md
 +++ b/README.md
-@@ -1,4 +1,17 @@
+@@ -1,209 +1,99 @@
 -# Apollo
-+# Apollo for Windows 7 SP1 x64 — stable unofficial port
+-
+-Apollo is a self-hosted desktop stream host for [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android). Offering low latency, native client resolution, cloud gaming server capabilities with support for AMD, Intel, and Nvidia GPUs for hardware encoding. Software encoding is also available. A web UI is provided to allow configuration and client pairing from your favorite web browser. Pair from the local server or any mobile device.
+-
+-Major features:
+-
+-- [x] Built-in Virtual Display with HDR support that matches the resolution/framerate config of your client automatically
+-- [x] Permission management for clients
+-- [x] Clipboard sync
+-- [x] Commands for client connection/disconnection (checkout [Auto pause/resume games](https://github.com/ClassicOldSong/Apollo/wiki/Auto-pause-resume-games))
+-- [x] Input only mode
+-
+-## Usage
+-
+-Refer to LizardByte's documentation hosted on [Read the Docs](https://docs.lizardbyte.dev/projects/sunshine) for now.
+-
+-Currently Virtual Display support is Windows only, Linux support is planned and will be implemented in the future.
+-
+-## About Permission System
+-
+-Check out the [Wiki](https://github.com/ClassicOldSong/Apollo/wiki/Permission-System)
+-
+-> [!NOTE]
+-> The **FIRST** client paired with Apollo will be granted with FULL permissions, then other newly paired clients will only be granted with `View Streams` and `List Apps` permission. If you encounter `Permission Denied` error when trying to launch any app, go check the permission for that device and grant `Launch Apps` permission. The same applies to the situation when you find that you can't move mouse or type with keyboard on newly paired clients, grant the corresponding client `Mouse Input` and `Keyboard Input` permissions.
+-
+-## About Virtual Display
+-
+-> [!WARNING]
+-> ***It is highly recommend to remove any other virtual display solutions from your system and Apollo/Sunshine config, to reduce confusions and compatibility issues.***
+-
+-> [!NOTE]
+-> **TL;DR** Just treat your Artemis/Moonlight client like a dedicated PnP monitor with Apollo.
+-
+-Apollo uses SudoVDA for virtual display. It features auto resolution and framerate matching for your Artemis/Moonlight clients. The virtual display is created upon the stream starts and removed once the app quits. **If you do not see a new virtual display added or removed when the stream starts or stops, there may be a driver misconfiguration, or another persistent virtual display might still be active.**
+-
+-The virtual display works just like any physically attached monitors with SudoVDA, there's completely no need for a super complicated solution to "fix" resolution configurations for your devices. Unlike all other solutions that reuses one identity or generate a random one each time for any virtual display sessions, **Apollo assigns a fixed identity for each Artemis/Moonlight client, so your display configuration will be automatically remembered and managed by Windows natively.**
+-
+-## Configuration for dual GPU laptops
+-
+-Apollo supports dual GPUs seamlessly.
+-
+-If you want to use your dGPU, just set the `Adapter Name` to your dGPU and enable `Headless mode` in `Audio/Video` tab, save and restart your computer. No dummy plug is needed any more, the image will be rendered and encoded directly from your dGPU.
+-
+-## About HDR
+-
+-HDR starts supporting from Windows 11 23H2 and generally supported on 24H2. Some systems might not have HDR toggle on 23H2 and you just need to upgrade to 24H2. Any system lower than 23H2/Windows 10 will not have HDR option available.
+-
+-> [!NOTE]
+-> The below section is written for professional media workers. It doesn't stop you from enabling HDR if you know what you're doing and have deep understanding about how HDR works.
+->
+-> Apollo and SudoVDA can handle HDR just fine like any other streaming solutions.
+->
+-> If you have had good experience with HDR previously, you can safely ignore this section.
+->
+-> If you're curious, read on, but don't blame Apollo for poor HDR support.
+-
+-Whether HDR streaming looks good, it depends completely on your client.
+-
+-In short, ICC color correction should be totally useless while streaming HDR. It's your client's job to get HDR content displayed right, not the host. But in fact, it does affect the captured video stream and reflect changes on devices that can handle HDR correctly. On other devices that can't, the info is not respected at all.
+-
+-It's very complicated to explain why HDR is a total mess, and why enabling HDR makes the image appear dark/yellow. If it's your first time got HDR streaming working, and thinks HDR looks awful, you're right, but that's not Apollo's fault, it's your device that tone mapped SDR content to the maximum of the capability of its screen, there's no headroom for anything beyond that actual peak brightness for HDR. For details, please take a look [here](https://github.com/ClassicOldSong/Apollo/issues/164).
+-
+-For client devices, usually Apple products that have HDR capability can be trusted to have good results, other than that, your luck depends.
+-
+-<details>
+-<summary>DEPRECATION ALERT</summary>
+-
+-Enabling HDR is **generally not recommended** with **ANY streaming solutions** at this moment, probably in the long term. The issue with **HDR itself** is huge, with loads of semi-incompatible standards, and massive variance between device configurations and capabilities. Game support for HDR is still choppy.
+-
+-SDR actually provides much more stable color accuracy, and are widely supported throughout most devices you can imagine. For games, art style can easily overcome the shortcoming with no HDR, and SDR has pretty standard workflows to ensure their visual performance. So HDR isn't *that* important in most of the cases.
+-
+-</details>
+-
+-## How to run multiple instances of Apollo for multiple virtual displays
+-
+-Follow the instructions in the [Wiki](https://github.com/ClassicOldSong/Apollo/wiki/How-to-start-multiple-instances-of-Apollo).
+-
+-## FAQ
+-Moved to [WiKi](https://github.com/ClassicOldSong/Apollo/wiki/FAQ)
+-
+-## Stuttering Clinic
+-Here're some common causes and solutions for stutters: [WiKi](https://github.com/ClassicOldSong/Apollo/wiki/Stuttering-Clinic).
+-
+-## Device specific setups
+-- Pixel devices might not be able to use native resolution:
+-  - Change the device resolution to Max: https://github.com/ClassicOldSong/Apollo/issues/700
+-
+-## System Requirements
+-
+-> **Warning**: This table is a work in progress. Do not purchase hardware based on this.
+-
+-**Minimum Requirements**
+-
+-| **Component** | **Description** |
+-|---------------|-----------------|
+-| GPU           | AMD: VCE 1.0 or higher, see: [obs-amd hardware support](https://github.com/obsproject/obs-amd-encoder/wiki/Hardware-Support) |
+-|               | Intel: VAAPI-compatible, see: [VAAPI hardware support](https://www.intel.com/content/www/us/en/developer/articles/technical/linuxmedia-vaapi.html) |
+-|               | Nvidia: NVENC enabled cards, see: [nvenc support matrix](https://developer.nvidia.com/video-encode-and-decode-gpu-support-matrix-new) |
+-| CPU           | AMD: Ryzen 3 or higher |
+-|               | Intel: Core i3 or higher |
+-| RAM           | 4GB or more |
+-| OS            | Windows: 10+ (Windows Server requires [manual installation](https://github.com/nefarius/ViGEmBus/issues/153) for gamepad support) |
+-|               | macOS: 12+ |
+-|               | Linux/Debian: 11 (bullseye) |
+-|               | Linux/Fedora: 39+ |
+-|               | Linux/Ubuntu: 22.04+ (jammy) |
+-| Network       | Host: 5GHz, 802.11ac |
+-|               | Client: 5GHz, 802.11ac |
+-
+-**4k Suggestions**
+-
+-| **Component** | **Description** |
+-|---------------|-----------------|
+-| GPU           | AMD: Video Coding Engine 3.1 or higher |
+-|               | Intel: HD Graphics 510 or higher |
+-|               | Nvidia: GeForce GTX 1080 or higher |
+-| CPU           | AMD: Ryzen 5 or higher |
+-|               | Intel: Core i5 or higher |
+-| Network       | Host: CAT5e ethernet or better |
+-|               | Client: CAT5e ethernet or better |
+-
+-**HDR Suggestions**
+-
+-| **Component** | **Description** |
+-|---------------|-----------------|
+-| GPU           | AMD: Video Coding Engine 3.4 or higher |
+-|               | Intel: UHD Graphics 730 or higher |
+-|               | Nvidia: Pascal-based GPU (GTX 10-series) or higher |
+-| CPU           | AMD: todo |
+-|               | Intel: todo |
+-| Network       | Host: CAT5e ethernet or better |
+-|               | Client: CAT5e ethernet or better |
+-
+-## Integrations
+-
+-SudoVDA: Virtual Display Adapter Driver used in Apollo
+-
+-[Artemis](https://github.com/ClassicOldSong/moonlight-android): Integrated Virtual Display options control from client side
+-
+-**NOTE**: Artemis currently supports Android only. Other platforms will come later.
+-
+-## Support
+-
+-Currently support is only provided via GitHub Issues/Discussions.
+-
+-No real time chat support will ever be provided for Apollo and Artemis. Including but not limited to:
+-
+-- Discord
+-- Telegram
+-- Whatsapp
+-- QQ
+-- WeChat 
+-
+-> When there's a chat, there're dramas. -- Confucius
+-
+-## Downloads
+-
+-### Direct Download
+-
+-**Recommended**
+-
+-[Releases](https://github.com/ClassicOldSong/Apollo/releases)
+-
+-### WinGet
+-
+-**Note:** Community maintained
+-
+-In an elevated PowerShell window, run
+-
+-```pwsh
+-winget install ClassicOldSong.Apollo
+-
+-```
+-
+-You'll need WinGet installed first.
+-
+-### Chocolatey
+-
+-**Note:** Community maintained
+-
+-You can also install the apollo streaming server with chocolatey.
+-
+-Install Chocolatey if you don't have it, then run the following command in an elevated PowerShell/CMD window:
+-
+-```pwsh
+-choco upgrade apollo -y 
++# Apollo for Windows 7 SP1 x64
 +
-+> [!IMPORTANT]
-+> This branch is an unofficial Windows 7 port of the official
-+> [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo) project.
-+> The completed portable build, Docker build instructions, verified feature
-+> matrix, WinAPI replacement table, and known limitations are documented in
-+> [WINDOWS7-STABLE.md](WINDOWS7-STABLE.md).
-+>
-+> Real Windows 7 SP1 x64 testing confirms startup, HTTPS Web UI, PIN pairing,
-+> application listing and launch, keyboard/mouse control, stable full-frame
-+> streaming, cursor capture, tray icon, and client system audio.
++Неофициальная модификация [Apollo от ClassicOldSong](https://github.com/ClassicOldSong/Apollo) для запуска на чистой Windows 7 SP1 x64. Это не официальный выпуск Apollo и не означает, что разработчик Apollo поддерживает Windows 7.
 +
-+# Upstream Apollo
++Основа порта: официальный commit Apollo `adc5c5a0bd80831ce495434bb16aee2cd4175fb8`. Актуальная ветка порта содержит последующие исправления совместимости, захвата, звука, tray и защиты стрим-сессии от аварийного завершения всего сервера.
++
++## Скачать
++
++- [Apollo-Windows7-x64-Setup.exe](release-packages/Apollo-Windows7-x64-Setup.exe) — рекомендуемый установщик x64: файлы, firewall и автоматическая служба `ApolloService`.
++- [Portable ZIP](release-packages/Apollo-Windows7-x64-crash-hardened-47d85521.zip) — версия без установки.
++- [SHA256SUMS](release-packages/SHA256SUMS) — контрольные суммы опубликованных файлов.
++
++Установщик не подписан коммерческим сертификатом. Перед запуском обязательно проверьте SHA-256. Windows 7 должна иметь SP1 и официальные обновления поддержки SHA-2. Extended Kernel, подмена системных DLL и режим совместимости не требуются.
++
++## Установка
++
++1. Скачайте `Apollo-Windows7-x64-Setup.exe` и запустите от имени администратора.
++2. Установщик скопирует Apollo в `C:\Program Files\Apollo for Windows 7`.
++3. Будут добавлены TCP/UDP правила firewall только для Apollo.
++4. Будет создана и запущена автоматическая служба `ApolloService`.
++5. Откройте Apollo из меню «Пуск» или tray и завершите настройку в HTTPS Web UI.
++
++Служба запускает Apollo в активной интерактивной сессии пользователя, чтобы были доступны рабочий стол, захват экрана и tray. Журнал службы: `%WINDIR%\Temp\sunshine.log`. Удаление выполняется через «Программы и компоненты»; служба и firewall-правила удаляются автоматически.
++
++Для ручной portable-установки распакуйте ZIP полностью, не копируйте один `Apollo.exe`, затем запустите `scripts\install-service.bat` от администратора.
++
++## Что работает сейчас
++
++| Подсистема | Состояние | Примечание |
++| - | - | - |
++| Запуск на Windows 7 SP1 x64 | **Работает** | Нет обязательных импортов новых WinAPI в проверенных PE-файлах |
++| HTTPS Web UI и настройки | **Работает** | HTTPS и проверка сертификатов сохранены |
++| PIN pairing и список приложений | **Работает** | Подтверждено на реальной Windows 7 |
++| Запуск приложений | **Работает** | Использован совместимый Win7 process/job path |
++| Клавиатура и мышь | **Работает** | Включая удалённый курсор |
++| Touch/pen | **Частично** | Mouse fallback: одно касание; Virtual HID требует отдельного подписанного драйвера |
++| Захват физического экрана | **Работает** | Полный кадр GDI BitBlt, обновление Explorer и курсора |
++| H.264 software streaming | **Работает** | Стабильность и качество подтверждены пользователем |
++| Системный звук на клиенте | **Работает** | WASAPI loopback Win7, native mix format и преобразование в 48 kHz |
++| Tray | **Работает** | В активной пользовательской сессии |
++| Автоматическая служба | **Реализовано** | Setup создаёт, запускает и удаляет `ApolloService`; новый Setup требует проверки на реальной Win7 |
++| Переподключение дисплея | **Частично** | Есть переинициализация; не все topology/lock сценарии проверены |
++| Gamepad | **Опционально** | Нужна отдельно установленная совместимая с Win7 версия ViGEmBus |
++| Встроенный SudoVDA | **Не работает на Win7** | IddCx/UMDF-архитектуры нет в Windows 7; драйвер не устанавливается |
++| HDR и AV1 | **Отключены** | Win7-профиль принудительно использует SDR |
++
++## Главные замены WinAPI и технологий
++
++| Оригинал Apollo | Реализация Windows 7 | Причина и отличие |
++| - | - | - |
++| Windows Graphics Capture | GDI `BitBlt` полного кадра | WGC отсутствует; больше CPU/latency, нет GPU zero-copy |
++| DXGI Desktop Duplication | GDI backend физического монитора | Desktop Duplication появился в Windows 8 |
++| DXGI/DisplayConfig discovery | `EnumDisplayDevicesW`, `EnumDisplaySettingsExW`, `CreateDCW` | Сохраняет физические дисплеи без новых режимов конфигурации |
++| `GetDpiForSystem` | Dynamic lookup → `GetDeviceCaps(LOGPIXELSX)` | Win7 fallback использует системный DPI |
++| `GetHostNameW` | `gethostname` + Unicode-конвертация | Устраняет отсутствующую точку входа WS2_32.dll |
++| `SetDefaultDllDirectories` | Dynamic lookup → `SetDllDirectoryW(L"")` | Legacy hardening менее гранулярный, но убирает current directory |
++| `WaitOnAddress` через Boost | Generic Boost wait backend | Устраняет Windows 8 import; накладные расходы не измерены |
++| Synthetic Pointer API | Dynamic lookup; Virtual HID adapter; `SendInput` mouse fallback | На Win7 mouse mode — одно касание без pressure/tilt |
++| Modern process attributes | `CreateProcessW`, suspended start, Job Object, `ResumeThread` | Job назначается после создания процесса |
++| Event-driven modern WASAPI loopback | Win7 polling + silent render clock | Системный звук передаётся клиенту без virtual audio driver |
++| Принудительный endpoint 48 kHz | `GetMixFormat()` + внутренний resampler 48 kHz | Для нестандартной частоты используется линейное преобразование |
++| SudoVDA/IddCx virtual display | Безопасный unavailable fallback | Apollo продолжает работать с физическим монитором |
++| Необработанное исключение media thread | Catch, запись причины и остановка только сессии | Сервер остаётся доступным для повторного подключения |
++| HDR negotiation | Жёсткий SDR | HDR на Win7 не рекламируется и не включается |
++
++Полная таблица с файлами и состоянием: [replaced-functions.md](windows7-port/reports/replaced-functions.md). Отключённые функции: [disabled-features.md](windows7-port/reports/disabled-features.md). Результаты: [test-results.md](windows7-port/reports/test-results.md).
++
++## Важные ограничения
++
++- Нужен включённый физический монитор или совместимый сторонний Win7 virtual display. Встроенный SudoVDA не портирован и не устанавливается.
++- Для звука нужен активный исправный render endpoint Windows. Отдельный виртуальный аудиодрайвер не включён.
++- GDI-захват функционален, но не эквивалентен аппаратному WGC/DXGI по latency, FPS и нагрузке CPU.
++- HEVC/NVENC/AMF/Intel зависят от конкретного старого драйвера GPU и не получили универсальный статус PASS.
++- Последняя защита от crash и новый Setup статически проверены, но финальное подтверждение именно этих двух изменений на чистой Win7 ещё требуется.
++- Сборка не получает обновления безопасности автоматически; владелец системы должен контролировать OpenSSL и остальные зависимости.
++
++## Сборка в Docker
++
++```bash
++docker build -f docker/windows7/Dockerfile -t apollo-win7-builder .
++docker run --rm \
++  -v "$PWD:/src" \
++  -v "$PWD/release:/release" \
++  -e APOLLO_BUILD_JOBS="$(nproc)" \
++  apollo-win7-builder
+ ```
  
- Apollo is a self-hosted desktop stream host for [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android). Offering low latency, native client resolution, cloud gaming server capabilities with support for AMD, Intel, and Nvidia GPUs for hardware encoding. Software encoding is also available. A web UI is provided to allow configuration and client pairing from your favorite web browser. Pair from the local server or any mobile device.
+-Same command can be used to upgrade, add to a scheduled task to automate updates.
+-
+-See more details on the chocolatey package [here](https://community.chocolatey.org/packages/apollo)
+-
+-## Disclaimer
+-
+-I got kicked from Moonlight and Sunshine's Discord server and banned from Sunshine's GitHub repo literally for helping people out.
+-
+-This is what I got for finding a bug, opened an issue, getting no response, troubleshoot myself, fixed the issue myself, shared it by PR to the main repo hoping my efforts can help someone else during the maintenance gap.
+-
+-Yes, I'm going away. [Apollo](https://github.com/ClassicOldSong/Apollo) and [Artemis(Moonlight Noir)](https://github.com/ClassicOldSong/moonlight-android) will no longer be compatible with OG Sunshine and OG Moonlight eventually, but they'll work even better with much more carefully designed features.
+-
+-The Moonlight repo had stayed silent for 5 months, with nobody actually responding to issues, and people are getting totally no help besides the limited FAQ in their Discord server. I tried to answer issues and questions, solve problems within my ability but I got kicked out just for helping others.
++Результаты:
  
+-**PRs for feature improvements are welcomed here unlike the main repo, your ideas are more likely to be appreciated and your efforts are actually being respected. We welcome people who can and willing to share their efforts, helping yourselves and other people in need.**
++- `release/windows7-x64/` — portable directory;
++- `release/packages/Apollo-Windows7-x64-Setup.exe` — установщик;
++- `release/windows7-x64/reports/unsupported-imports.txt` — должен быть пустым;
++- SHA-256 создаются автоматически.
+ 
+-**Update**: They have contacted me and apologized for this incident, but the fact it **happened** still motivated me to start my own fork.
++Docker-сборка компилирует Web UI и native часть, упаковывает runtime, проверяет PE imports и только после успешного аудита создаёт Setup.exe.
+ 
+-## License
++## Лицензия и происхождение
+ 
+-GPLv3
++Исходный проект: [ClassicOldSong/Apollo](https://github.com/ClassicOldSong/Apollo). Этот репозиторий — независимый неофициальный порт. Код распространяется на условиях [GPL-3.0](LICENSE); лицензии сторонних компонентов находятся в документации релиза.
 diff --git a/WINDOWS7-STABLE.md b/WINDOWS7-STABLE.md
 new file mode 100644
-index 00000000..b99592dc
+index 00000000..63571318
 --- /dev/null
 +++ b/WINDOWS7-STABLE.md
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,114 @@
 +# Apollo for Windows 7 SP1 x64 — stable unofficial port
 +
 +This repository contains an unofficial compatibility port of the official
@@ -49,17 +354,25 @@ index 00000000..b99592dc
 +## Stable release
 +
 +- Upstream base: `adc5c5a0bd80831ce495434bb16aee2cd4175fb8`
-+- Stable Win7 source commit: `54298570aad3b489054468deb2b298f54b4aaa42`
-+- Source version: `v0.4.8-28-g54298570`
++- Last user-accepted Win7 source commit:
++  `54298570aad3b489054468deb2b298f54b4aaa42`
++- Latest crash-hardened source commit:
++  `47d85521db971040d66ac1f3e077c5ab78a9e57f`
++- Latest source version: `v0.4.8-32-g47d85521`
 +- Target: Windows 7 SP1 x64
 +- Runtime: native Windows 7 APIs; no Extended Kernel or system-DLL replacement
 +- Portable executable: `release/windows7-x64/Apollo.exe`
 +- Apollo.exe SHA-256:
-+  `a87b8142a05d3c51ba53f561bdfaddeb323f08a409e29d92f91c0a72ee9be065`
++  `8a4244d0b016b9a1c8d58f5c9a6f9dd91c7f1121ecff4f7b3dbcff87ce371603`
++- Portable ZIP SHA-256:
++  `269af6bdfe968c936d0d791bb6a0bb062ae58ca043ee9d649b941beaae9f7b86`
 +
-+The user tested this exact release on real Windows 7 SP1 x64 and confirmed that
++The user tested the `54298570` build on real Windows 7 SP1 x64 and confirmed
 +video streaming, complete screen updates, cursor, tray icon, and system audio on
-+the Moonlight client work stably.
++the Moonlight client. The later `47d85521` build contains the same functionality
++plus media-worker exception containment and audio-resampler bounds validation.
++It passed compilation, packaging, checksums, and PE audit; real Windows 7
++retesting of the crash-hardening change is still required.
 +
 +## Confirmed functionality
 +
@@ -137,7 +450,8 @@ index 00000000..b99592dc
 +- Pairing regression tests: PASS, 9/9
 +- Recursive PE audit: PASS, 6 files, 0 unsupported imports
 +- SHA-256 verification of the portable directory: PASS
-+- Real Windows 7 SP1 x64 video, cursor, tray, pairing and client audio: PASS
++- Real Windows 7 SP1 x64 video, cursor, tray, pairing and client audio:
++  PASS on `54298570`; crash-hardening build `47d85521` requires retest
 +
 +More detail:
 +
@@ -439,13 +753,13 @@ index 33a67cfd..65dae24f 100644
 +endif()
 diff --git a/docker/windows7/Dockerfile b/docker/windows7/Dockerfile
 new file mode 100644
-index 00000000..bf53bdef
+index 00000000..7a8923dc
 --- /dev/null
 +++ b/docker/windows7/Dockerfile
 @@ -0,0 +1,17 @@
 +FROM debian@sha256:b1a741487078b369e78119849663d7f1a5341ef2768798f7b7406c4240f86aef
 +ARG DEBIAN_FRONTEND=noninteractive
-+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git nodejs npm python3 python3-pefile wine wine64 xz-utils && rm -rf /var/lib/apt/lists/*
++RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git nodejs npm nsis=3.08-3+deb12u1 python3 python3-pefile wine wine64 xz-utils && rm -rf /var/lib/apt/lists/*
 +RUN apt-get update && apt-get install -y --no-install-recommends zstd && rm -rf /var/lib/apt/lists/*
 +COPY docker/windows7/install_msys2_packages.py /usr/local/bin/install-msys2-packages
 +RUN install-msys2-packages mingw-w64-x86_64-boost mingw-w64-x86_64-cmake mingw-w64-x86_64-curl-winssl mingw-w64-x86_64-MinHook mingw-w64-x86_64-miniupnpc mingw-w64-x86_64-ninja mingw-w64-x86_64-onevpl mingw-w64-x86_64-openssl mingw-w64-x86_64-opus mingw-w64-x86_64-pkgconf mingw-w64-x86_64-gcc mingw-w64-x86_64-winpthreads mingw-w64-x86_64-nlohmann_json
@@ -482,10 +796,10 @@ index 00000000..f12a1644
 +runtime, UCRT dependency, or unresolved non-system DLL.
 diff --git a/docker/windows7/build.sh b/docker/windows7/build.sh
 new file mode 100755
-index 00000000..1aca7c48
+index 00000000..a1b6f9f3
 --- /dev/null
 +++ b/docker/windows7/build.sh
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,52 @@
 +#!/usr/bin/env bash
 +set -euo pipefail
 +SRC=${SRC:-/src}; OUT=${OUT:-/release/windows7-x64}; MINGW=/opt/msys64/mingw64/bin
@@ -528,6 +842,16 @@ index 00000000..1aca7c48
 + find /opt/msys64/var/lib/pacman/local -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null || true
 +} > "$OUT/reports/build-info.txt"
 +(cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
++
++mkdir -p /release/packages/reports
++makensis \
++  -DRELEASE_DIR="$OUT" \
++  -DOUTPUT_FILE="/release/packages/Apollo-Windows7-x64-Setup.exe" \
++  -DPORT_VERSION="$(date -u +%Y.%m.%d)" \
++  "$SRC/installer/windows7/Apollo-Windows7.nsi"
++python3 "$SRC/docker/windows7/pe_audit.py" /release/packages
++sha256sum /release/packages/Apollo-Windows7-x64-Setup.exe \
++  > /release/packages/Apollo-Windows7-x64-Setup.exe.sha256
 diff --git a/docker/windows7/install_msys2_packages.py b/docker/windows7/install_msys2_packages.py
 new file mode 100755
 index 00000000..7a0ef660
@@ -575,7 +899,7 @@ index 00000000..7a0ef660
 +  target.unlink()
 diff --git a/docker/windows7/pe_audit.py b/docker/windows7/pe_audit.py
 new file mode 100755
-index 00000000..2e599f1e
+index 00000000..b772e40e
 --- /dev/null
 +++ b/docker/windows7/pe_audit.py
 @@ -0,0 +1,48 @@
@@ -596,7 +920,7 @@ index 00000000..2e599f1e
 +}
 +# System DLLs present in a normal Win7 SP1 x64 installation. Runtime libraries
 +# intentionally must be shipped beside Apollo and are therefore not listed.
-+system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll ntoskrnl portcls newdev mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
++system = {x.lower() for x in '''kernel32 user32 gdi32 advapi32 shell32 shlwapi ole32 oleaut32 uuid ws2_32 wsock32 iphlpapi crypt32 bcrypt ncrypt secur32 winhttp setupapi cfgmgr32 powrprof dwmapi dxgi d3d11 d3dcompiler_47 avrt ksuser userenv wtsapi32 winmm version comdlg32 comctl32 imm32 rpcrt4 psapi dbghelp hid wintrust normaliz dnsapi wlanapi ntdll ntoskrnl portcls newdev mf mfplat mfreadwrite mfuuid strmiids propsys mmdevapi oleacc msvcrt wldap32'''.split()}
 +system = {x + '.dll' for x in system}
 +system.update({'ntoskrnl.exe', 'portcls.sys'})
 +imports_lines=[]; dep_lines=[]; problems=[]
@@ -707,6 +1031,181 @@ index 00000000..a606e21a
 +
 +Every client connection owns its backend state. Destruction and disconnect call
 +`reset()`, which releases an emulated left mouse button or all HID contacts.
+diff --git a/installer/windows7/Apollo-Windows7.nsi b/installer/windows7/Apollo-Windows7.nsi
+new file mode 100644
+index 00000000..1aef1bb7
+--- /dev/null
++++ b/installer/windows7/Apollo-Windows7.nsi
+@@ -0,0 +1,88 @@
++Unicode true
++ManifestSupportedOS "all"
++RequestExecutionLevel admin
++SetCompressor /SOLID lzma
++SetCompressorDictSize 32
++CRCCheck on
++
++!include "LogicLib.nsh"
++
++!ifndef RELEASE_DIR
++  !error "RELEASE_DIR must point to release/windows7-x64"
++!endif
++!ifndef OUTPUT_FILE
++  !define OUTPUT_FILE "Apollo-Windows7-x64-Setup.exe"
++!endif
++!ifndef PORT_VERSION
++  !define PORT_VERSION "2026.07.29"
++!endif
++
++Name "Apollo for Windows 7"
++OutFile "${OUTPUT_FILE}"
++InstallDir "$PROGRAMFILES64\Apollo for Windows 7"
++InstallDirRegKey HKLM "Software\ApolloWin7" "InstallDir"
++BrandingText "Unofficial Apollo Windows 7 port"
++ShowInstDetails show
++ShowUninstDetails show
++
++VIProductVersion "0.4.8.0"
++VIAddVersionKey "ProductName" "Apollo for Windows 7"
++VIAddVersionKey "CompanyName" "ClassicOldSong Apollo community port"
++VIAddVersionKey "FileDescription" "Unofficial Apollo installer for Windows 7 SP1 x64"
++VIAddVersionKey "FileVersion" "${PORT_VERSION}"
++VIAddVersionKey "LegalCopyright" "GPL-3.0; unofficial community port"
++
++Page directory
++Page instfiles
++UninstPage uninstConfirm
++UninstPage instfiles
++
++Section "Apollo (required)" SEC_CORE
++  SectionIn RO
++  SetShellVarContext all
++  SetRegView 64
++  nsExec::ExecToLog 'sc.exe stop ApolloService'
++
++  SetOutPath "$INSTDIR"
++  File /r "${RELEASE_DIR}/*"
++  WriteUninstaller "$INSTDIR\Uninstall.exe"
++
++  WriteRegStr HKLM "Software\ApolloWin7" "InstallDir" "$INSTDIR"
++  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "DisplayName" "Apollo for Windows 7"
++  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "DisplayVersion" "${PORT_VERSION}"
++  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "Publisher" "Unofficial Apollo Windows 7 port"
++  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "URLInfoAbout" "https://github.com/argenalmaz00/sunshine-apollo-for-windows-7"
++  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
++  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "NoModify" 1
++  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7" "NoRepair" 1
++
++  CreateDirectory "$SMPROGRAMS\Apollo for Windows 7"
++  CreateShortcut "$SMPROGRAMS\Apollo for Windows 7\Apollo.lnk" "$INSTDIR\Apollo.exe" "--shortcut" "$INSTDIR\Apollo.exe"
++  CreateShortcut "$SMPROGRAMS\Apollo for Windows 7\Open Web UI.lnk" "$INSTDIR\Apollo.exe" "--shortcut" "$INSTDIR\Apollo.exe"
++  CreateShortcut "$SMPROGRAMS\Apollo for Windows 7\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
++
++  nsExec::ExecToLog '$\"$INSTDIR\scripts\migrate-config.bat$\"'
++  nsExec::ExecToLog '$\"$INSTDIR\scripts\add-firewall-rule.bat$\"'
++  nsExec::ExecToLog '$\"$INSTDIR\scripts\install-service.bat$\"'
++  Pop $0
++  ${If} $0 != 0
++    IfSilent +2 0
++    MessageBox MB_ICONSTOP|MB_OK "Apollo files were installed, but ApolloService could not be started (exit code $0). Run scripts\install-service.bat as Administrator and check %WINDIR%\Temp\sunshine.log."
++  ${EndIf}
++  nsExec::ExecToLog '$\"$INSTDIR\scripts\autostart-service.bat$\"'
++SectionEnd
++
++Section "Uninstall"
++  SetShellVarContext all
++  SetRegView 64
++  nsExec::ExecToLog '$\"$INSTDIR\scripts\delete-firewall-rule.bat$\"'
++  nsExec::ExecToLog '$\"$INSTDIR\scripts\uninstall-service.bat$\"'
++
++  Delete "$SMPROGRAMS\Apollo for Windows 7\Apollo.lnk"
++  Delete "$SMPROGRAMS\Apollo for Windows 7\Open Web UI.lnk"
++  Delete "$SMPROGRAMS\Apollo for Windows 7\Uninstall.lnk"
++  RMDir "$SMPROGRAMS\Apollo for Windows 7"
++  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloWin7"
++  DeleteRegKey HKLM "Software\ApolloWin7"
++  RMDir /r "$INSTDIR"
++SectionEnd
+diff --git a/installer/windows7/README.md b/installer/windows7/README.md
+new file mode 100644
+index 00000000..33f91474
+--- /dev/null
++++ b/installer/windows7/README.md
+@@ -0,0 +1,21 @@
++# Windows 7 installer
++
++The NSIS installer embeds the already packaged and PE-audited
++`release/windows7-x64` directory. It installs the existing `ApolloService`,
++adds program-scoped TCP/UDP firewall rules, enables automatic service startup,
++and creates Start Menu shortcuts.
++
++No driver is bundled or installed. In particular, the Windows 10+ SudoVDA
++driver, a virtual audio driver, and ViGEmBus 1.21 are excluded.
++
++The installer is built automatically by `docker/windows7/build.sh`. To build it
++manually on Debian with NSIS installed:
++
++```bash
++makensis \
++  -DRELEASE_DIR="$PWD/release/windows7-x64" \
++  -DOUTPUT_FILE="$PWD/release-packages/Apollo-Windows7-x64-Setup.exe" \
++  installer/windows7/Apollo-Windows7.nsi
++```
++
++The resulting installer is unsigned. Verify its SHA-256 checksum before use.
+diff --git a/release-packages/README.md b/release-packages/README.md
+new file mode 100644
+index 00000000..b809972d
+--- /dev/null
++++ b/release-packages/README.md
+@@ -0,0 +1,10 @@
++# Готовые выпуски Apollo для Windows 7 SP1 x64
++
++- `Apollo-Windows7-x64-Setup.exe` — рекомендуемый установщик. Копирует полный релиз, добавляет firewall-правила, устанавливает и запускает автоматическую службу `ApolloService`.
++- `Apollo-Windows7-x64-crash-hardened-47d85521.zip` — portable-вариант без автоматической установки.
++
++Setup и portable собраны из одного PE-проверенного релиза. В них нет SudoVDA, virtual audio driver и несовместимого ViGEmBus 1.21. Для gamepad можно отдельно установить подтверждённую Win7-совместимую версию ViGEmBus.
++
++Setup не имеет коммерческой цифровой подписи. Сначала сравните SHA-256 с `SHA256SUMS`. Установщик собран NSIS 3.08 и проверен автоматическим PE-аудитором: обязательных импортов Windows 8/10/11 не найдено. Реальный install/uninstall нового Setup на чистой Windows 7 ещё необходимо подтвердить.
++
++Журнал службы после установки: `%WINDIR%\Temp\sunshine.log`. Ручные service-скрипты находятся в `scripts` внутри portable-релиза.
+diff --git a/release-packages/SHA256SUMS b/release-packages/SHA256SUMS
+new file mode 100644
+index 00000000..e753f24d
+--- /dev/null
++++ b/release-packages/SHA256SUMS
+@@ -0,0 +1,2 @@
++bc779760ad3932063d23a678a9578b282c0d31faa5c407d109131daebbef996e  Apollo-Windows7-x64-Setup.exe
++269af6bdfe968c936d0d791bb6a0bb062ae58ca043ee9d649b941beaae9f7b86  Apollo-Windows7-x64-crash-hardened-47d85521.zip
+diff --git a/release-packages/Setup-DEPENDENCIES.txt b/release-packages/Setup-DEPENDENCIES.txt
+new file mode 100644
+index 00000000..68c06d91
+--- /dev/null
++++ b/release-packages/Setup-DEPENDENCIES.txt
+@@ -0,0 +1,7 @@
++Apollo-Windows7-x64-Setup.exe -> advapi32.dll
++Apollo-Windows7-x64-Setup.exe -> comctl32.dll
++Apollo-Windows7-x64-Setup.exe -> gdi32.dll
++Apollo-Windows7-x64-Setup.exe -> kernel32.dll
++Apollo-Windows7-x64-Setup.exe -> ole32.dll
++Apollo-Windows7-x64-Setup.exe -> shell32.dll
++Apollo-Windows7-x64-Setup.exe -> user32.dll
+diff --git a/release-packages/Setup-PE-IMPORTS.txt b/release-packages/Setup-PE-IMPORTS.txt
+new file mode 100644
+index 00000000..f7341986
+--- /dev/null
++++ b/release-packages/Setup-PE-IMPORTS.txt
+@@ -0,0 +1,8 @@
++[Apollo-Windows7-x64-Setup.exe]
++  advapi32.dll: AdjustTokenPrivileges, LookupPrivilegeValueW, OpenProcessToken, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegEnumKeyW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW
++  comctl32.dll: ImageList_AddMasked, ImageList_Create, ImageList_Destroy, InitCommonControls
++  gdi32.dll: CreateBrushIndirect, CreateFontIndirectW, DeleteObject, GetDeviceCaps, SelectObject, SetBkColor, SetBkMode, SetTextColor
++  kernel32.dll: CloseHandle, CompareFileTime, CopyFileW, CreateDirectoryW, CreateFileW, CreateProcessW, CreateThread, DeleteFileW, ExitProcess, ExpandEnvironmentStringsW, FindClose, FindFirstFileW, FindNextFileW, FreeLibrary, GetCommandLineW, GetCurrentProcess, GetDiskFreeSpaceW, GetExitCodeProcess, GetFileAttributesW, GetFileSize, GetFullPathNameW, GetLastError, GetModuleFileNameW, GetModuleHandleA, GetModuleHandleW, GetPrivateProfileStringW, GetProcAddress, GetShortPathNameW, GetSystemDirectoryW, GetTempFileNameW, GetTempPathW, GetTickCount, GetVersionExW, GetWindowsDirectoryW, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, LoadLibraryExW, MoveFileExW, MoveFileW, MulDiv, MultiByteToWideChar, ReadFile, RemoveDirectoryW, SearchPathW, SetCurrentDirectoryW, SetEnvironmentVariableW, SetErrorMode, SetFileAttributesW, SetFilePointer, SetFileTime, Sleep, WaitForSingleObject, WideCharToMultiByte, WriteFile, WritePrivateProfileStringW, lstrcatW, lstrcmpW, lstrcmpiA, lstrcmpiW, lstrcpyA, lstrcpynW, lstrlenA, lstrlenW
++  ole32.dll: CoCreateInstance, CoTaskMemFree, IIDFromString, OleInitialize, OleUninitialize
++  shell32.dll: SHBrowseForFolderW, SHFileOperationW, SHGetFileInfoW, SHGetPathFromIDListW, SHGetSpecialFolderLocation, ShellExecuteExW
++  user32.dll: AppendMenuW, BeginPaint, CallWindowProcW, CharNextA, CharNextW, CharPrevW, CheckDlgButton, CloseClipboard, CreateDialogParamW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyWindow, DialogBoxParamW, DispatchMessageW, DrawTextW, EmptyClipboard, EnableMenuItem, EnableWindow, EndDialog, EndPaint, ExitWindowsEx, FillRect, FindWindowExW, GetClassInfoW, GetClientRect, GetDC, GetDlgItem, GetDlgItemTextW, GetMessagePos, GetSysColor, GetSystemMenu, GetSystemMetrics, GetWindowLongW, GetWindowRect, InvalidateRect, IsWindow, IsWindowEnabled, IsWindowVisible, LoadCursorW, LoadImageW, MessageBoxIndirectW, OpenClipboard, PeekMessageW, PostQuitMessage, RegisterClassW, ReleaseDC, ScreenToClient, SendMessageTimeoutW, SendMessageW, SetClassLongW, SetClipboardData, SetCursor, SetDlgItemTextW, SetForegroundWindow, SetTimer, SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW, TrackPopupMenu, wsprintfA, wsprintfW
+diff --git a/release-packages/Setup-UNSUPPORTED-IMPORTS.txt b/release-packages/Setup-UNSUPPORTED-IMPORTS.txt
+new file mode 100644
+index 00000000..e69de29b
 diff --git a/src/audio.cpp b/src/audio.cpp
 index 18cf7f05..427cc11b 100644
 --- a/src/audio.cpp
